@@ -17,8 +17,17 @@ import com.example.data.innertube.InnerTubeClients
 import com.example.data.innertube.StreamResolution
 import com.example.domain.model.ResolvedExtensionAudio
 import com.example.domain.model.Track
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.Interceptor
 import kotlin.math.min
+
+class HlsStreamRedirectException(
+    val hlsUrl: String,
+    val headers: Map<String, String> = emptyMap(),
+    val fallbackVideoId: String? = null,
+    message: String = "Stream requires adaptive HLS MediaSource"
+) : IOException(message)
 
 @OptIn(UnstableApi::class)
 class SonoraDataSourceFactory(
@@ -32,6 +41,34 @@ class SonoraDataSourceFactory(
 
     @Volatile
     private var lastResolvedUserAgent: String? = null
+
+    private val customHeadersByUrl = ConcurrentHashMap<String, Map<String, String>>()
+    private val customHeadersByHost = ConcurrentHashMap<String, Map<String, String>>()
+
+    private fun registerCustomHeaders(url: String, headers: Map<String, String>) {
+        if (headers.isEmpty()) return
+        customHeadersByUrl[url] = headers
+        val host = runCatching { Uri.parse(url).host }.getOrNull()
+        if (!host.isNullOrBlank() && !host.contains("googlevideo.com")) {
+            customHeadersByHost[host] = headers
+        }
+    }
+
+    private fun lookupCustomHeaders(url: String): Map<String, String>? {
+        customHeadersByUrl[url]?.let { return it }
+        val host = runCatching { Uri.parse(url).host }.getOrNull()
+        return if (!host.isNullOrBlank()) customHeadersByHost[host] else null
+    }
+
+    private fun looksLikeHlsStream(url: String, mimeTypeHint: String? = null): Boolean {
+        val lower = url.lowercase()
+        val mime = mimeTypeHint.orEmpty().lowercase()
+        return mime.contains("mpegurl") ||
+            mime.contains("m3u8") ||
+            lower.contains(".m3u8") ||
+            lower.contains("/manifest/hls") ||
+            lower.contains("manifest.googlevideo.com/api/manifest/hls")
+    }
 
     private val clientAwareOkHttp = innerTubeClient.okHttpClient.newBuilder()
         .addInterceptor(Interceptor { chain ->
@@ -66,12 +103,23 @@ class SonoraDataSourceFactory(
                     }
                 }
                 chain.proceed(reqBuilder.build())
-            } else if (!urlStr.contains("googlevideo.com") && req.header("Icy-MetaData").isNullOrBlank()) {
-                val reqBuilder = req.newBuilder()
-                    .header("Icy-MetaData", "1")
-                chain.proceed(reqBuilder.build())
             } else {
-                chain.proceed(req)
+                val extraHeaders = lookupCustomHeaders(urlStr)
+                val needsIcy = !urlStr.contains("googlevideo.com") && req.header("Icy-MetaData").isNullOrBlank()
+                if (!extraHeaders.isNullOrEmpty() || needsIcy) {
+                    val reqBuilder = req.newBuilder()
+                    extraHeaders?.forEach { (k, v) ->
+                        if (req.header(k).isNullOrBlank()) {
+                            reqBuilder.header(k, v)
+                        }
+                    }
+                    if (needsIcy) {
+                        reqBuilder.header("Icy-MetaData", "1")
+                    }
+                    chain.proceed(reqBuilder.build())
+                } else {
+                    chain.proceed(req)
+                }
             }
         })
         .build()
@@ -115,6 +163,15 @@ class SonoraDataSourceFactory(
                 )
                 lastResolvedUserAgent = resolved.userAgent
                 onStreamResolved(resolved)
+                val ytHeaders = mapOf("User-Agent" to resolved.userAgent)
+                if (isStandardYt && (resolved.isHls || looksLikeHlsStream(resolved.streamUrl))) {
+                    registerCustomHeaders(resolved.streamUrl, ytHeaders)
+                    throw HlsStreamRedirectException(
+                        hlsUrl = resolved.streamUrl,
+                        headers = ytHeaders,
+                        fallbackVideoId = videoId
+                    )
+                }
                 val updatedHeaders = HashMap(dataSpec.httpRequestHeaders).apply {
                     put("User-Agent", resolved.userAgent)
                     if (InnerTubeClients.isWebOriginStreamUrl(resolved.streamUrl)) {
@@ -130,10 +187,23 @@ class SonoraDataSourceFactory(
             } else if (isExtensionUri && extensionResolver != null) {
                 val resolved = extensionResolver.invoke(rawUri)
                 onExtensionStreamResolved?.invoke(resolved)
+                registerCustomHeaders(resolved.streamUrl, resolved.headers)
+                if (looksLikeHlsStream(resolved.streamUrl, resolved.mimeTypeHint)) {
+                    throw HlsStreamRedirectException(
+                        hlsUrl = resolved.streamUrl,
+                        headers = resolved.headers,
+                        fallbackVideoId = resolved.fallbackVideoId
+                    )
+                }
                 val updatedHeaders = HashMap(dataSpec.httpRequestHeaders).apply {
                     resolved.headers.forEach { (k, v) -> put(k, v) }
                 }
-                val customMeta: Any? = resolved.decryptionSpec?.let { BlowfishStreamSpecMeta(it) }
+                val customMeta: Any? = when {
+                    resolved.decryptionSpec != null -> BlowfishStreamSpecMeta(resolved.decryptionSpec)
+                    resolved.isYouTubeFallback && !resolved.fallbackVideoId.isNullOrBlank() ->
+                        StreamSpecMeta(videoId = resolved.fallbackVideoId, preferOpus = preferOpusProvider())
+                    else -> null
+                }
                 dataSpec.buildUpon()
                     .setUri(Uri.parse(resolved.streamUrl))
                     .setHttpRequestHeaders(updatedHeaders)
@@ -143,6 +213,7 @@ class SonoraDataSourceFactory(
                 val matchedUa = InnerTubeClients.userAgentForStreamUrl(rawUri)
                     ?: innerTubeClient.getCachedStreamByUrl(rawUri)?.userAgent
                     ?: lastResolvedUserAgent
+                val extraHeaders = lookupCustomHeaders(rawUri)
                 if (rawUri.contains("googlevideo.com") && matchedUa != null) {
                     val updatedHeaders = HashMap(dataSpec.httpRequestHeaders).apply {
                         put("User-Agent", matchedUa)
@@ -150,6 +221,13 @@ class SonoraDataSourceFactory(
                             put("Origin", "https://www.youtube.com")
                             put("Referer", "https://www.youtube.com/")
                         }
+                    }
+                    dataSpec.buildUpon()
+                        .setHttpRequestHeaders(updatedHeaders)
+                        .build()
+                } else if (!extraHeaders.isNullOrEmpty()) {
+                    val updatedHeaders = HashMap(dataSpec.httpRequestHeaders).apply {
+                        extraHeaders.forEach { (k, v) -> put(k, v) }
                     }
                     dataSpec.buildUpon()
                         .setHttpRequestHeaders(updatedHeaders)

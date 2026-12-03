@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.net.Uri
+import com.example.data.artwork.HighResArtworkResolver
 import com.example.data.extensions.ExtensionPackageManager
 import com.example.data.extensions.ExtensionSecretsStore
 import com.example.data.extensions.IsrcCrossMatchRouter
@@ -43,7 +44,8 @@ class MusicRepository(
     private val extensionPackageManager: ExtensionPackageManager? = null,
     private val extensionSecretsStore: ExtensionSecretsStore? = null,
     private val isrcCrossMatchRouter: IsrcCrossMatchRouter? = null,
-    private val lyricsRepository: LyricsRepository? = null
+    private val lyricsRepository: LyricsRepository? = null,
+    private val highResArtworkResolver: HighResArtworkResolver? = null
 ) {
     private val directStreamProber = DirectStreamProber(innerTubeClient.okHttpClient)
 
@@ -58,6 +60,10 @@ class MusicRepository(
     }
 
     val cachedYoutubeTracks: Flow<List<Track>> = dao.observeCachedYoutubeTracks().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val cachedExtensionTracks: Flow<List<Track>> = dao.observeCachedExtensionTracks().map { list ->
         list.map { it.toDomain() }
     }
 
@@ -112,9 +118,10 @@ class MusicRepository(
         if (scanned.isNotEmpty()) {
             val entities = scanned.map { track ->
                 val existing = dao.getTrackById(track.id)
-                CachedTrackEntity.fromDomain(
+                mergeTrackEntity(
                     track = track,
-                    preserveFavorite = track.id in favoriteIds,
+                    existing = existing,
+                    preserveFavorite = existing?.isFavorite ?: (track.id in favoriteIds),
                     lastPlayedAt = existing?.lastPlayedAt
                 )
             }
@@ -133,8 +140,9 @@ class MusicRepository(
         val track = localScanner.importDocumentAudio(uri) ?: return null
         val existing = dao.getTrackById(track.id)
         dao.upsertTrack(
-            CachedTrackEntity.fromDomain(
+            mergeTrackEntity(
                 track = track,
+                existing = existing,
                 preserveFavorite = existing?.isFavorite ?: false,
                 lastPlayedAt = existing?.lastPlayedAt
             )
@@ -157,8 +165,9 @@ class MusicRepository(
     suspend fun saveDirectStreamTrack(track: Track) {
         val existing = dao.getTrackById(track.id)
         dao.upsertTrack(
-            CachedTrackEntity.fromDomain(
+            mergeTrackEntity(
                 track = track,
+                existing = existing,
                 preserveFavorite = existing?.isFavorite ?: track.isFavorite,
                 lastPlayedAt = existing?.lastPlayedAt
             )
@@ -174,7 +183,7 @@ class MusicRepository(
         val newFav = !(existing?.isFavorite ?: track.isFavorite)
         if (existing == null) {
             dao.upsertTrack(
-                CachedTrackEntity.fromDomain(track, preserveFavorite = newFav)
+                mergeTrackEntity(track = track, existing = null, preserveFavorite = newFav)
             )
         } else {
             dao.setFavorite(track.id, newFav)
@@ -187,8 +196,9 @@ class MusicRepository(
         val now = System.currentTimeMillis()
         if (existing == null) {
             dao.upsertTrack(
-                CachedTrackEntity.fromDomain(
+                mergeTrackEntity(
                     track = track,
+                    existing = null,
                     preserveFavorite = track.isFavorite,
                     lastPlayedAt = now
                 )
@@ -200,16 +210,53 @@ class MusicRepository(
 
     suspend fun cacheTracksMetadata(tracks: List<Track>) {
         if (tracks.isEmpty()) return
+        val distinctTracks = tracks.distinctBy { it.id }
         val favoriteIds = dao.getFavoriteIds().toSet()
-        val entities = tracks.map { track ->
+        val entities = distinctTracks.map { track ->
             val existing = dao.getTrackById(track.id)
-            CachedTrackEntity.fromDomain(
+            mergeTrackEntity(
                 track = track,
+                existing = existing,
                 preserveFavorite = existing?.isFavorite ?: (track.id in favoriteIds),
                 lastPlayedAt = existing?.lastPlayedAt
             )
         }
         dao.upsertTracks(entities)
+    }
+
+    private fun mergeTrackEntity(
+        track: Track,
+        existing: CachedTrackEntity?,
+        preserveFavorite: Boolean? = null,
+        lastPlayedAt: Long? = null
+    ): CachedTrackEntity {
+        val base = CachedTrackEntity.fromDomain(
+            track = track,
+            preserveFavorite = preserveFavorite ?: existing?.isFavorite ?: track.isFavorite,
+            lastPlayedAt = lastPlayedAt ?: existing?.lastPlayedAt
+        )
+        if (existing == null) return base
+        val preserveExtVirtualUri = track.source == com.example.domain.model.TrackSource.EXTENSION &&
+            existing.contentUri?.startsWith(Track.EXTENSION_VIRTUAL_SCHEME) == true &&
+            base.contentUri?.startsWith(Track.EXTENSION_VIRTUAL_SCHEME) != true
+        return base.copy(
+            durationMs = if (base.durationMs > 0L) base.durationMs else existing.durationMs,
+            artworkUri = base.artworkUri?.takeIf { it.isNotBlank() } ?: existing.artworkUri,
+            contentUri = if (preserveExtVirtualUri) existing.contentUri else (base.contentUri ?: existing.contentUri),
+            videoId = base.videoId ?: existing.videoId,
+            bitrateKbps = base.bitrateKbps ?: existing.bitrateKbps,
+            sampleRateHz = base.sampleRateHz ?: existing.sampleRateHz,
+            bitDepth = base.bitDepth ?: existing.bitDepth,
+            folderName = base.folderName ?: existing.folderName,
+            dateAdded = existing.dateAdded,
+            variantsJson = base.variantsJson ?: existing.variantsJson,
+            activeVariantId = base.activeVariantId ?: existing.activeVariantId,
+            extensionId = base.extensionId ?: existing.extensionId,
+            providerTrackId = base.providerTrackId ?: existing.providerTrackId,
+            isrc = base.isrc ?: existing.isrc,
+            resolvedByExtensionId = base.resolvedByExtensionId ?: existing.resolvedByExtensionId,
+            sourceLabel = base.sourceLabel ?: existing.sourceLabel
+        )
     }
 
     suspend fun createPlaylist(name: String, description: String = "", initialTracks: List<Track> = emptyList()): Long {
@@ -236,9 +283,11 @@ class MusicRepository(
     }
 
     suspend fun addTracksToPlaylist(playlistId: Long, tracks: List<Track>) {
-        cacheTracksMetadata(tracks)
+        if (tracks.isEmpty()) return
+        val distinctTracks = tracks.distinctBy { it.id }
+        cacheTracksMetadata(distinctTracks)
         var nextPos = dao.getNextPlaylistPosition(playlistId)
-        for (track in tracks) {
+        for (track in distinctTracks) {
             dao.insertPlaylistTrackCrossRef(
                 PlaylistTrackCrossRef(
                     playlistId = playlistId,
@@ -352,23 +401,27 @@ class MusicRepository(
     ): Result<InstalledExtension> {
         val mgr = extensionPackageManager
             ?: return Result.failure(IllegalStateException("Extension host unavailable"))
-        return mgr.installFromRegistryEntry(entry, registryUrl)
+        return mgr.installFromRegistryEntry(entry, registryUrl).onSuccess { installed ->
+            isrcCrossMatchRouter?.clearExtensionCache(installed.id)
+        }
     }
 
     suspend fun installExtensionFromLocalUri(uri: Uri): Result<InstalledExtension> {
         val mgr = extensionPackageManager
             ?: return Result.failure(IllegalStateException("Extension host unavailable"))
-        return mgr.installFromLocalUri(uri)
+        return mgr.installFromLocalUri(uri).onSuccess { installed ->
+            isrcCrossMatchRouter?.clearExtensionCache(installed.id)
+        }
     }
 
     suspend fun setExtensionEnabled(extensionId: String, enabled: Boolean) {
         extensionPackageManager?.setExtensionEnabled(extensionId, enabled)
-        isrcCrossMatchRouter?.clearCache()
+        isrcCrossMatchRouter?.clearExtensionCache(extensionId)
     }
 
     suspend fun uninstallExtension(extensionId: String) {
         extensionPackageManager?.uninstallExtension(extensionId)
-        isrcCrossMatchRouter?.clearCache()
+        isrcCrossMatchRouter?.clearExtensionCache(extensionId)
     }
 
     fun getExtensionSettings(extensionId: String): Map<String, String> {
@@ -377,7 +430,11 @@ class MusicRepository(
 
     fun saveExtensionSetting(extensionId: String, key: String, value: String, isSecret: Boolean) {
         extensionSecretsStore?.setSetting(extensionId, key, value, isSecret)
-        isrcCrossMatchRouter?.clearCache()
+        isrcCrossMatchRouter?.clearExtensionCache(extensionId)
+    }
+
+    suspend fun preResolveExtensionTrack(track: Track) {
+        isrcCrossMatchRouter?.preResolveTrack(track)
     }
 
     suspend fun searchExtensionCatalog(
@@ -419,6 +476,10 @@ class MusicRepository(
         settingsPreferences.setPlayerBackdropStyle(style)
     }
 
+    suspend fun setGlassmorphismEnabled(enabled: Boolean) {
+        settingsPreferences.setGlassmorphismEnabled(enabled)
+    }
+
     suspend fun setSelectedGoogleEmail(email: String?) {
         settingsPreferences.setSelectedGoogleEmail(email)
     }
@@ -458,5 +519,18 @@ class MusicRepository(
         val repo = lyricsRepository
             ?: return Result.failure(IllegalStateException("Lyrics repository unavailable"))
         return repo.importLrcFromUri(track, uri)
+    }
+
+    /**
+     * Resolves a higher-resolution (1000px–1400px) album art URI for [track] via embedded tag
+     * extraction or online HD lookup, and persists it in Room when upgraded.
+     */
+    suspend fun ensureHighResArtwork(track: Track): String? {
+        val resolver = highResArtworkResolver ?: return null
+        val upgraded = resolver.resolveHighResArtwork(track) ?: return null
+        if (upgraded != track.artworkUri) {
+            runCatching { dao.updateTrackArtwork(track.id, upgraded) }
+        }
+        return upgraded
     }
 }

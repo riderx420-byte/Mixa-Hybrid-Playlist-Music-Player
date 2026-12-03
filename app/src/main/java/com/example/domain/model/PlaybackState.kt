@@ -1,5 +1,7 @@
 package com.example.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class RepeatModeState {
     OFF,
     ALL,
@@ -16,6 +18,7 @@ enum class StreamErrorCategory {
     UNKNOWN
 }
 
+@Immutable
 data class StreamErrorInfo(
     val category: StreamErrorCategory,
     val title: String,
@@ -28,6 +31,7 @@ data class StreamErrorInfo(
     val suggestsSignIn: Boolean = false
 )
 
+@Immutable
 data class LiveAudioFormatTelemetry(
     val codecLabel: String = "",
     val sampleRateHz: Int = 0,
@@ -39,6 +43,19 @@ data class LiveAudioFormatTelemetry(
     val liveIcyTitle: String? = null
 )
 
+/**
+ * High-frequency playback timeline snapshot emitted separately from [PlaybackState]
+ * so 120ms progress ticks only recompose leaf scrubbers, progress bars, and synced lyrics.
+ */
+@Immutable
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val isLiveStream: Boolean = false
+)
+
+@Immutable
 data class PlaybackState(
     val currentTrack: Track? = null,
     val queue: List<Track> = emptyList(),
@@ -74,6 +91,7 @@ enum class EqPreset(
     CUSTOM("Custom", listOf(0f, 0f, 0f, 0f, 0f), 0)
 }
 
+@Immutable
 data class EqBandUi(
     val index: Int,
     val centerFreqLabel: String,
@@ -81,6 +99,7 @@ data class EqBandUi(
     val dbLabel: String
 )
 
+@Immutable
 data class EqualizerState(
     val isAvailable: Boolean = false,
     val isEnabled: Boolean = false,

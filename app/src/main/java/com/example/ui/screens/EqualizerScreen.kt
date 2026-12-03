@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -40,6 +41,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -63,11 +66,17 @@ import com.example.domain.model.PreferredStreamQuality
 import com.example.domain.model.ThemeAccent
 import com.example.domain.model.ThemeCornerStyle
 import com.example.domain.model.ThemeMode
+import com.example.experimental.MixaBuildChannel
 import com.example.ui.components.AboutAppSettingsCard
 import com.example.ui.components.AppCustomizationSettingsCard
 import com.example.ui.components.CrossfadeSettingsSheet
+import com.example.ui.components.ExperimentalLabSettingsCard
 import com.example.ui.components.EqSnapHelper
 import com.example.ui.components.InteractiveEqResponseGraph
+import com.example.ui.components.glass.LiquidGlassBackdropHost
+import com.example.ui.components.glass.LiquidGlassFilterChip
+import com.example.ui.components.glass.LiquidGlassSecondaryButton
+import com.example.ui.components.nitro.NitroCollapsibleLargeTitleHeader
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHaptics
 import com.example.ui.theme.hapticClickable
@@ -92,6 +101,7 @@ fun EqualizerScreen(
     onToggleDynamicColor: (Boolean) -> Unit = {},
     onSelectCornerStyle: (ThemeCornerStyle) -> Unit = {},
     onSelectBackdropStyle: (PlayerBackdropStyle) -> Unit = {},
+    onToggleGlassmorphism: (Boolean) -> Unit = {},
     onOpenAccountSheet: () -> Unit = {},
     activeExtensionsSummary: String = "0 registries • Add Mornye .sflx providers",
     hasActiveExtensions: Boolean = false,
@@ -111,85 +121,30 @@ fun EqualizerScreen(
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
 
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerTopPadding = with(density) {
+        if (headerHeightPx > 0) headerHeightPx.toDp() + 8.dp else 104.dp
+    }
+    val listState = rememberLazyListState()
+    val isHeaderCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 16
+        }
+    }
+    val dspLabel = if (eqState.isAvailable && eqState.isEnabled) "DSP LIVE" else "DSP READY"
+
+    LiquidGlassBackdropHost(
+        modifier = modifier.fillMaxSize(),
+        backdropContent = {
     LazyColumn(
-        modifier = modifier
+        state = listState,
+        modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 140.dp)
+        contentPadding = PaddingValues(top = headerTopPadding, bottom = 210.dp)
     ) {
-        // Unified Settings Header
-        item(key = "settings_header") {
-            Surface(
-                shape = RoundedCornerShape(tokens.heroCornerRadius),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    primary.copy(alpha = 0.16f),
-                                    tertiary.copy(alpha = 0.10f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = null,
-                                tint = primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "MIXA SETTINGS",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = primary
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Settings & Audio Studio",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Mastering EQ, theme customization & stream engine",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(tokens.chipCornerRadius),
-                        color = if (eqState.isAvailable && eqState.isEnabled) {
-                            tokens.emeraldAccent.copy(alpha = 0.16f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                    ) {
-                        Text(
-                            text = if (eqState.isAvailable && eqState.isEnabled) "DSP LIVE" else "DSP READY",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (eqState.isAvailable && eqState.isEnabled) {
-                                tokens.emeraldAccent
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
 
         // Section 1: Mastering Audio Studio (EQ toggle + Interactive 5-Bar Graph + Presets + Sub-Bass)
         item(key = "section_audio_studio") {
@@ -293,22 +248,20 @@ fun EqualizerScreen(
                     // Inline Preset Strip
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(EqPreset.entries.filter { it != EqPreset.CUSTOM }, key = { it.name }) { preset ->
-                            FilterChip(
+                            LiquidGlassFilterChip(
                                 selected = eqState.activePreset == preset,
                                 onClick = {
                                     EqSnapHelper.performStepTickHaptic(view)
                                     onSelectPreset(preset)
                                 },
-                                label = { Text(preset.displayName) },
-                                border = null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    selectedContainerColor = primary.copy(alpha = 0.24f),
-                                    selectedLabelColor = primary
-                                ),
                                 modifier = Modifier.testTag("eq_preset_${preset.name.lowercase()}")
-                            )
+                            ) {
+                                Text(
+                                    text = preset.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
 
@@ -325,11 +278,7 @@ fun EqualizerScreen(
                             val bassPct = eqState.bassBoostStrength / 10
                             val isHarshBass = eqState.bassBoostStrength >= 700
                             val isMaxBass = eqState.bassBoostStrength >= 900
-                            val bassAccent = when {
-                                isMaxBass -> MaterialTheme.colorScheme.error
-                                isHarshBass -> tertiary
-                                else -> secondary
-                            }
+                            val bassAccent = Color.White
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -339,12 +288,13 @@ fun EqualizerScreen(
                                     Text(
                                         text = "Sub-Bass Boost",
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
                                     )
                                     Text(
                                         text = when {
-                                            isMaxBass -> "Maximum punch • intense haptic"
-                                            isHarshBass -> "Heavy low-end • strong haptic"
+                                            isMaxBass -> "Maximum punch · intense haptic"
+                                            isHarshBass -> "Heavy low-end · strong haptic"
                                             bassPct > 0 -> "Warm sub amplification"
                                             else -> "Off"
                                         },
@@ -352,18 +302,12 @@ fun EqualizerScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = bassAccent.copy(alpha = 0.18f)
-                                ) {
-                                    Text(
-                                        text = "$bassPct%",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = bassAccent,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                Text(
+                                    text = "$bassPct%",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
                             }
                             Slider(
                                 value = eqState.bassBoostStrength.toFloat(),
@@ -459,18 +403,11 @@ fun EqualizerScreen(
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            MixaHaptics.tap(view)
-                            onOpenAccountSheet()
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
+                    LiquidGlassSecondaryButton(
+                        onClick = onOpenAccountSheet,
                         modifier = Modifier.testTag("eq_open_account_button")
                     ) {
-                        Text(if (userSettings.isYoutubeSignedIn) "Manage" else "Sign In")
+                        Text(if (userSettings.isYoutubeSignedIn) "Manage" else "Sign In", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -529,18 +466,11 @@ fun EqualizerScreen(
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            MixaHaptics.tap(view)
-                            onOpenExtensionManager()
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
+                    LiquidGlassSecondaryButton(
+                        onClick = onOpenExtensionManager,
                         modifier = Modifier.testTag("open_extension_manager_button")
                     ) {
-                        Text("Manage")
+                        Text("Manage", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -553,7 +483,8 @@ fun EqualizerScreen(
                 onSelectThemeAccent = onSelectThemeAccent,
                 onToggleDynamicColor = onToggleDynamicColor,
                 onSelectCornerStyle = onSelectCornerStyle,
-                onSelectBackdropStyle = onSelectBackdropStyle
+                onSelectBackdropStyle = onSelectBackdropStyle,
+                onToggleGlassmorphism = onToggleGlassmorphism
             )
         }
 
@@ -678,22 +609,12 @@ fun EqualizerScreen(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isGaplessMode) {
-                                        tokens.emeraldAccent.copy(alpha = 0.16f)
-                                    } else {
-                                        primary.copy(alpha = 0.16f)
-                                    }
-                                ) {
-                                    Text(
-                                        text = if (isGaplessMode) "Gapless" else "${crossfadeSec}s",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isGaplessMode) tokens.emeraldAccent else primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                Text(
+                                    text = if (isGaplessMode) "Gapless" else "${crossfadeSec}s",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -718,22 +639,17 @@ fun EqualizerScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(PreferredStreamQuality.entries, key = { it.name }) { quality ->
                                 val selected = userSettings.preferredStreamQuality == quality
-                                FilterChip(
+                                LiquidGlassFilterChip(
                                     selected = selected,
-                                    onClick = {
-                                        MixaHaptics.tick(view)
-                                        onSelectPreferredStreamQuality(quality)
-                                    },
-                                    label = { Text(quality.label) },
-                                    border = null,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        selectedContainerColor = primary.copy(alpha = 0.24f),
-                                        selectedLabelColor = primary
-                                    ),
+                                    onClick = { onSelectPreferredStreamQuality(quality) },
                                     modifier = Modifier.testTag("stream_quality_policy_${quality.name.lowercase()}")
-                                )
+                                ) {
+                                    Text(
+                                        text = quality.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                         }
                     }
@@ -762,26 +678,21 @@ fun EqualizerScreen(
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (streamCacheClearedNote) {
-                                        tokens.emeraldAccent
+                                        Color.White
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            FilledTonalButton(
+                            LiquidGlassSecondaryButton(
                                 onClick = {
-                                    MixaHaptics.confirm(view)
                                     onClearStreamCache()
                                     streamCacheClearedNote = true
                                 },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
                                 modifier = Modifier.testTag("clear_stream_cache_button")
                             ) {
-                                Text("Clear")
+                                Text("Clear", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -789,10 +700,28 @@ fun EqualizerScreen(
             }
         }
 
+        if (MixaBuildChannel.isExperimental) {
+            item(key = "experimental_lab_card") {
+                ExperimentalLabSettingsCard()
+            }
+        }
+
         item(key = "about_app_card") {
             AboutAppSettingsCard()
         }
     }
+        },
+        overlayContent = {
+            NitroCollapsibleLargeTitleHeader(
+                overline = "MIXA STUDIO · $dspLabel",
+                title = "Settings",
+                subtitle = "Mastering EQ, appearance & audio engine",
+                isCollapsed = isHeaderCollapsed,
+                onMeasuredHeightPx = { headerHeightPx = it },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
+    )
 
     if (showCrossfadeSheet) {
         CrossfadeSettingsSheet(

@@ -17,8 +17,10 @@ android {
     applicationId = "com.aistudio.sonora.mfxqkp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 13
-    versionName = "2.2"
+    versionCode = 22
+    versionName = "2.7.0"
+    buildConfigField("Boolean", "IS_EXPERIMENTAL", "false")
+    buildConfigField("String", "BUILD_CHANNEL", "\"stable\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -54,6 +56,14 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+    create("experimental") {
+      initWith(getByName("release"))
+      matchingFallbacks += listOf("release", "debug")
+      applicationIdSuffix = ".exp"
+      versionNameSuffix = "-exp"
+      buildConfigField("Boolean", "IS_EXPERIMENTAL", "true")
+      buildConfigField("String", "BUILD_CHANNEL", "\"experimental\"")
     }
   }
   compileOptions {
@@ -115,7 +125,7 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
+  // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
@@ -131,11 +141,11 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  // implementation(libs.logging.interceptor)
+  // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
-  implementation(libs.retrofit)
+  // implementation(libs.retrofit)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.exoplayer.hls)
@@ -159,7 +169,7 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
+  // "ksp"(libs.moshi.kotlin.codegen)
 }
 
 abstract class ExportLatestApkTask : org.gradle.api.DefaultTask() {
@@ -197,6 +207,20 @@ tasks.register<ExportLatestApkTask>("exportLatestApk") {
   apkSource.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
   latestDir.set(rootProject.layout.projectDirectory.dir("latest"))
   appVersionName.set(exportedVersionName)
+}
+
+tasks.register<ExportLatestApkTask>("exportReleaseApk") {
+  dependsOn("assembleRelease")
+  apkSource.set(layout.buildDirectory.file("outputs/apk/release/app-release.apk"))
+  latestDir.set(rootProject.layout.projectDirectory.dir("latest"))
+  appVersionName.set("${exportedVersionName}-release")
+}
+
+tasks.register<ExportLatestApkTask>("exportExperimentalApk") {
+  dependsOn("assembleExperimental")
+  apkSource.set(layout.buildDirectory.file("outputs/apk/experimental/app-experimental.apk"))
+  latestDir.set(rootProject.layout.projectDirectory.dir("latest"))
+  appVersionName.set("${exportedVersionName}-experimental")
 }
 
 

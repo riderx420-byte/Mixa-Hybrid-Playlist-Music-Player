@@ -1,5 +1,6 @@
 package com.example.data.innertube
 
+import com.example.data.artwork.ArtworkUrlUpgrader
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
 import com.example.domain.model.TrackSource
@@ -464,7 +465,7 @@ object InnerTubeJsonParser {
                 bestUrl = if (url.startsWith("//")) "https:$url" else url
             }
         }
-        return bestUrl
+        return ArtworkUrlUpgrader.bestUrl(bestUrl)
     }
 
     private fun isSeparatorOrMeta(text: String): Boolean {

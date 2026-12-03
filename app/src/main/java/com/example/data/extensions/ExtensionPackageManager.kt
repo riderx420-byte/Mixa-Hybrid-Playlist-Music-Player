@@ -222,10 +222,22 @@ class ExtensionPackageManager(
 
     suspend fun setExtensionEnabled(extensionId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         dao.setExtensionEnabled(extensionId, enabled)
+        if (enabled) {
+            dao.updateExtensionLastError(extensionId, null)
+        }
     }
 
     suspend fun recordExtensionError(extensionId: String, error: String?) = withContext(Dispatchers.IO) {
         dao.updateExtensionLastError(extensionId, error)
+    }
+
+    suspend fun clearStaleErrorsOnUpgrade(currentVersionCode: Int) = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences("mixa_ext_runtime", Context.MODE_PRIVATE)
+        val lastCleared = prefs.getInt("last_cleared_version_code", 0)
+        if (lastCleared < currentVersionCode) {
+            runCatching { dao.clearAllExtensionErrors() }
+            prefs.edit().putInt("last_cleared_version_code", currentVersionCode).apply()
+        }
     }
 
     suspend fun uninstallExtension(extensionId: String) = withContext(Dispatchers.IO) {
@@ -252,12 +264,18 @@ class ExtensionPackageManager(
         return runCatching {
             val baseManifest = ExtensionManifestParser.parseManifest(manifestJson, fallbackId = id)
             val diskManifestFile = File(localDirPath, "manifest.json")
-            val effectiveManifest = if (baseManifest.allowedHosts.isEmpty() && diskManifestFile.exists()) {
+            val effectiveManifest = if (diskManifestFile.exists()) {
                 val diskParsed = runCatching {
                     ExtensionManifestParser.parseManifest(diskManifestFile.readText(Charsets.UTF_8), fallbackId = id)
                 }.getOrNull()
-                if (diskParsed != null && diskParsed.allowedHosts.isNotEmpty()) {
-                    baseManifest.copy(allowedHosts = diskParsed.allowedHosts)
+                if (diskParsed != null) {
+                    diskParsed.copy(
+                        allowedHosts = (baseManifest.allowedHosts + diskParsed.allowedHosts)
+                            .filter { it.isNotBlank() }
+                            .toSet(),
+                        capabilities = baseManifest.capabilities + diskParsed.capabilities,
+                        settingsSchema = diskParsed.settingsSchema.ifEmpty { baseManifest.settingsSchema }
+                    )
                 } else {
                     baseManifest
                 }

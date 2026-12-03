@@ -28,21 +28,105 @@ import com.example.domain.model.ThemeMode
 @Immutable
 data class SonoraThemeTokens(
     val isDark: Boolean = true,
-    val isAmoled: Boolean = false,
+    val isAmoled: Boolean = true,
     val isPureWhite: Boolean = false,
-    val accent: ThemeAccent = ThemeAccent.CORAL_STUDIO,
+    val accent: ThemeAccent = ThemeAccent.MONOCHROME,
     val cornerStyle: ThemeCornerStyle = ThemeCornerStyle.ROUNDED,
     val backdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.GRADIENT,
     val cardCornerRadius: Dp = 16.dp,
     val heroCornerRadius: Dp = 22.dp,
     val chipCornerRadius: Dp = 10.dp,
-    val emeraldAccent: Color = EmeraldPulse
+    val emeraldAccent: Color = EmeraldPulse,
+    val subtleBorder: Color = Color.Transparent,
+    val glassmorphismEnabled: Boolean = true
 )
 
 val LocalSonoraTokens = staticCompositionLocalOf { SonoraThemeTokens() }
 
 private fun contrastOnColor(bg: Color): Color =
-    if (bg.luminance() > 0.55f) Color(0xFF0B0B0D) else Color.White
+    if (bg.luminance() > 0.50f) Color(0xFF0B0B0D) else Color.White
+
+private fun buildSemanticPaletteScheme(
+    spec: com.example.domain.model.SemanticPaletteSpec,
+    isAmoledOverride: Boolean,
+    isPureWhiteOverride: Boolean
+): ColorScheme {
+    val bg = when {
+        spec.isDark && isAmoledOverride -> Color.Black
+        !spec.isDark && isPureWhiteOverride -> Color.White
+        else -> Color(spec.backgroundHex)
+    }
+    val surface = Color(spec.surfaceHex)
+    val surfaceHigh = Color(spec.surfaceElevatedHex)
+    val surfaceHighest = if (spec.isDark) {
+        lerp(surfaceHigh, Color.White, 0.08f)
+    } else {
+        lerp(surfaceHigh, Color.Black, 0.06f)
+    }
+    val primary = Color(spec.primaryHex)
+    val secondary = Color(spec.secondaryHex)
+    val primaryText = Color(spec.primaryTextHex)
+    val mutedText = Color(spec.mutedTextHex)
+    val border = Color(spec.borderHex)
+
+    return if (spec.isDark) {
+        darkColorScheme(
+            primary = primary,
+            onPrimary = contrastOnColor(primary),
+            primaryContainer = lerp(surface, primary, 0.24f),
+            onPrimaryContainer = primaryText,
+            secondary = secondary,
+            onSecondary = contrastOnColor(secondary),
+            secondaryContainer = lerp(surface, secondary, 0.22f),
+            onSecondaryContainer = primaryText,
+            tertiary = secondary,
+            onTertiary = contrastOnColor(secondary),
+            tertiaryContainer = lerp(surface, secondary, 0.18f),
+            onTertiaryContainer = primaryText,
+            background = bg,
+            onBackground = primaryText,
+            surface = bg,
+            onSurface = primaryText,
+            surfaceVariant = surface,
+            onSurfaceVariant = mutedText,
+            surfaceContainerLowest = bg,
+            surfaceContainerLow = surface,
+            surfaceContainer = surface,
+            surfaceContainerHigh = surfaceHigh,
+            surfaceContainerHighest = surfaceHighest,
+            outline = border,
+            outlineVariant = border
+        )
+    } else {
+        lightColorScheme(
+            primary = primary,
+            onPrimary = contrastOnColor(primary),
+            primaryContainer = lerp(surface, primary, 0.14f),
+            onPrimaryContainer = primaryText,
+            secondary = secondary,
+            onSecondary = contrastOnColor(secondary),
+            secondaryContainer = lerp(surface, secondary, 0.10f),
+            onSecondaryContainer = primaryText,
+            tertiary = secondary,
+            onTertiary = contrastOnColor(secondary),
+            tertiaryContainer = lerp(surface, secondary, 0.08f),
+            onTertiaryContainer = primaryText,
+            background = bg,
+            onBackground = primaryText,
+            surface = bg,
+            onSurface = primaryText,
+            surfaceVariant = surfaceHigh,
+            onSurfaceVariant = mutedText,
+            surfaceContainerLowest = bg,
+            surfaceContainerLow = surface,
+            surfaceContainer = surface,
+            surfaceContainerHigh = surfaceHigh,
+            surfaceContainerHighest = surfaceHighest,
+            outline = border,
+            outlineVariant = border
+        )
+    }
+}
 
 private fun buildCustomColorScheme(
     isDark: Boolean,
@@ -50,6 +134,14 @@ private fun buildCustomColorScheme(
     isPureWhite: Boolean,
     accent: ThemeAccent
 ): ColorScheme {
+    accent.semanticPalette?.let { spec ->
+        return buildSemanticPaletteScheme(
+            spec = spec,
+            isAmoledOverride = isAmoled,
+            isPureWhiteOverride = isPureWhite
+        )
+    }
+
     val isMono = accent == ThemeAccent.MONOCHROME
     val basePrimary = Color(accent.primaryHex)
     val baseSecondary = Color(accent.secondaryHex)
@@ -58,21 +150,21 @@ private fun buildCustomColorScheme(
     return if (isDark) {
         val bg = if (isAmoled) Color.Black else ObsidianBackground
         val surf = if (isAmoled) Color.Black else ObsidianSurface
-        val surfLow = if (isAmoled) Color(0xFF0E0E0E) else Color(0xFF151523)
-        val surfVar = if (isAmoled) Color(0xFF161616) else ObsidianSurfaceVariant
-        val surfHigh = if (isAmoled) Color(0xFF202020) else ObsidianElevated
-        val surfHighest = if (isAmoled) Color(0xFF2B2B2B) else Color(0xFF2E2E46)
-        val containerBase = if (isAmoled) Color(0xFF141414) else Color(0xFF171726)
+        val surfLow = if (isAmoled) Color(0xFF0A0A0C) else Color(0xFF151523)
+        val surfVar = if (isAmoled) Color(0xFF111115) else ObsidianSurfaceVariant
+        val surfHigh = if (isAmoled) Color(0xFF19191F) else ObsidianElevated
+        val surfHighest = if (isAmoled) Color(0xFF24242C) else Color(0xFF2E2E46)
+        val containerBase = if (isAmoled) Color(0xFF101014) else Color(0xFF171726)
 
-        val primary = if (isMono) Color(0xFFF5F5F7) else basePrimary
-        val secondary = if (isMono) Color(0xFFC8C8D0) else baseSecondary
-        val tertiary = if (isMono) Color(0xFF90909A) else baseTertiary
+        val primary = if (isMono) Color.White else basePrimary
+        val secondary = if (isMono) Color(0xFFD6D6DE) else baseSecondary
+        val tertiary = if (isMono) Color(0xFF9C9CA6) else baseTertiary
 
-        val primaryContainer = lerp(containerBase, primary, if (isMono) 0.16f else 0.30f)
+        val primaryContainer = lerp(containerBase, primary, if (isMono) 0.12f else 0.30f)
         val onPrimaryContainer = if (isMono) Color.White else lerp(Color.White, primary, 0.24f)
-        val secondaryContainer = lerp(containerBase, secondary, if (isMono) 0.14f else 0.28f)
+        val secondaryContainer = lerp(containerBase, secondary, if (isMono) 0.10f else 0.28f)
         val onSecondaryContainer = if (isMono) Color.White else lerp(Color.White, secondary, 0.26f)
-        val tertiaryContainer = lerp(containerBase, tertiary, if (isMono) 0.14f else 0.28f)
+        val tertiaryContainer = lerp(containerBase, tertiary, if (isMono) 0.10f else 0.28f)
         val onTertiaryContainer = if (isMono) Color.White else lerp(Color.White, tertiary, 0.24f)
 
         darkColorScheme(
@@ -93,14 +185,14 @@ private fun buildCustomColorScheme(
             surface = surf,
             onSurface = if (isAmoled) Color.White else TextPrimaryDark,
             surfaceVariant = surfVar,
-            onSurfaceVariant = if (isAmoled) Color(0xFFA6A6AE) else TextSecondaryDark,
+            onSurfaceVariant = if (isAmoled) Color(0xFFA2A2AC) else TextSecondaryDark,
             surfaceContainerLowest = bg,
             surfaceContainerLow = surfLow,
             surfaceContainer = surfVar,
             surfaceContainerHigh = surfHigh,
             surfaceContainerHighest = surfHighest,
-            outline = Color.Transparent,
-            outlineVariant = Color.Transparent
+            outline = if (isAmoled) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+            outlineVariant = if (isAmoled) Color.White.copy(alpha = 0.08f) else Color.Transparent
         )
     } else {
         val bg = if (isPureWhite) Color.White else AlabasterBackground
@@ -153,20 +245,22 @@ private fun buildCustomColorScheme(
 
 @Composable
 fun SonoraTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
-    themeAccent: ThemeAccent = ThemeAccent.CORAL_STUDIO,
+    themeMode: ThemeMode = ThemeMode.AMOLED,
+    themeAccent: ThemeAccent = ThemeAccent.MONOCHROME,
     dynamicColor: Boolean = false,
     cornerStyle: ThemeCornerStyle = ThemeCornerStyle.ROUNDED,
     playerBackdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.GRADIENT,
+    glassmorphismEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
-    val isDark = when (themeMode) {
+    val semanticSpec = if (!dynamicColor) themeAccent.semanticPalette else null
+    val isDark = semanticSpec?.isDark ?: when (themeMode) {
         ThemeMode.DARK, ThemeMode.AMOLED -> true
         ThemeMode.LIGHT, ThemeMode.PURE_WHITE -> false
         ThemeMode.SYSTEM -> systemDark
     }
-    val isAmoled = themeMode == ThemeMode.AMOLED
+    val isAmoled = themeMode == ThemeMode.AMOLED || themeAccent == ThemeAccent.OLED_AMBER
     val isPureWhite = themeMode == ThemeMode.PURE_WHITE
 
     val colorScheme = when {
@@ -218,6 +312,17 @@ fun SonoraTheme(
         extraLarge = RoundedCornerShape((cornerStyle.largeDp + 6).dp)
     )
 
+    val effectiveColorScheme = if (!glassmorphismEnabled) {
+        val simpleOutline = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.12f)
+        val simpleOutlineVariant = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
+        colorScheme.copy(
+            outline = if (colorScheme.outline == Color.Transparent) simpleOutline else colorScheme.outline,
+            outlineVariant = if (colorScheme.outlineVariant == Color.Transparent) simpleOutlineVariant else colorScheme.outlineVariant
+        )
+    } else {
+        colorScheme
+    }
+
     val tokens = SonoraThemeTokens(
         isDark = isDark,
         isAmoled = isAmoled,
@@ -228,12 +333,15 @@ fun SonoraTheme(
         cardCornerRadius = cornerStyle.mediumDp.dp,
         heroCornerRadius = cornerStyle.largeDp.dp,
         chipCornerRadius = cornerStyle.smallDp.dp,
-        emeraldAccent = EmeraldPulse
+        emeraldAccent = if (themeAccent == ThemeAccent.CYBER_SLATE) Color(0xFF10B981) else EmeraldPulse,
+        subtleBorder = semanticSpec?.let { Color(it.borderHex) }
+            ?: if (!glassmorphismEnabled) effectiveColorScheme.outlineVariant else Color.Transparent,
+        glassmorphismEnabled = glassmorphismEnabled
     )
 
     CompositionLocalProvider(LocalSonoraTokens provides tokens) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = effectiveColorScheme,
             typography = SonoraTypography,
             shapes = shapes,
             content = content

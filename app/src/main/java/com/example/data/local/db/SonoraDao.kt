@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -15,6 +16,9 @@ interface SonoraDao {
 
     @Query("SELECT * FROM cached_tracks WHERE source = 'YOUTUBE' ORDER BY COALESCE(lastPlayedAt, dateAdded) DESC")
     fun observeCachedYoutubeTracks(): Flow<List<CachedTrackEntity>>
+
+    @Query("SELECT * FROM cached_tracks WHERE source = 'EXTENSION' ORDER BY COALESCE(lastPlayedAt, dateAdded) DESC")
+    fun observeCachedExtensionTracks(): Flow<List<CachedTrackEntity>>
 
     @Query("SELECT * FROM cached_tracks WHERE source = 'DIRECT_STREAM' ORDER BY COALESCE(lastPlayedAt, dateAdded) DESC")
     fun observeDirectStreamTracks(): Flow<List<CachedTrackEntity>>
@@ -34,10 +38,10 @@ interface SonoraDao {
     @Query("SELECT id FROM cached_tracks WHERE isFavorite = 1")
     suspend fun getFavoriteIds(): List<String>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTrack(track: CachedTrackEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTracks(tracks: List<CachedTrackEntity>)
 
     @Query("UPDATE cached_tracks SET isFavorite = :isFavorite WHERE id = :trackId")
@@ -45,6 +49,9 @@ interface SonoraDao {
 
     @Query("UPDATE cached_tracks SET lastPlayedAt = :timestamp WHERE id = :trackId")
     suspend fun updateLastPlayed(trackId: String, timestamp: Long)
+
+    @Query("UPDATE cached_tracks SET artworkUri = :artworkUri WHERE id = :trackId")
+    suspend fun updateTrackArtwork(trackId: String, artworkUri: String)
 
     @Query("DELETE FROM cached_tracks WHERE source = 'LOCAL' AND id NOT IN (:activeLocalIds)")
     suspend fun deleteRemovedLocalTracks(activeLocalIds: List<String>)
@@ -63,7 +70,7 @@ interface SonoraDao {
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun getNextPlaylistPosition(playlistId: Long): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 
     @Query("UPDATE playlists SET name = :name, description = :description WHERE id = :playlistId")
@@ -122,6 +129,9 @@ interface SonoraDao {
 
     @Query("UPDATE installed_extensions SET lastError = :error WHERE id = :id")
     suspend fun updateExtensionLastError(id: String, error: String?)
+
+    @Query("UPDATE installed_extensions SET lastError = NULL")
+    suspend fun clearAllExtensionErrors()
 
     @Query("DELETE FROM installed_extensions WHERE id = :id")
     suspend fun deleteInstalledExtension(id: String)

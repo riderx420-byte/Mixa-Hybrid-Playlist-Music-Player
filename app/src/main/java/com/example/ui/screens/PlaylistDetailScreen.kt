@@ -6,7 +6,9 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,29 +28,38 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,32 +80,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.PlaybackState
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
 import com.example.domain.model.TrackSource
-import com.example.ui.components.HiResGoldAccent
+import com.example.ui.PlaylistPickerPlatform
+import com.example.ui.PlaylistPickerUiState
+import com.example.ui.components.DragReorderHandleBadge
 import com.example.ui.components.PlaylistCoverArt
-import com.example.ui.components.SourceFormatBadge
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
+import com.example.ui.components.dragReorderItem
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.rememberDragReorderState
+import com.example.ui.components.glass.LiquidGlassPrimaryButton
+import com.example.ui.components.glass.LiquidGlassSecondaryButton
+import com.example.ui.components.glass.LiquidGlassSpec
+import com.example.ui.components.glass.liquidGlassSurface
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
 import com.example.ui.theme.hapticClickable
-
-private enum class TrackPickerSourceFilter(val label: String) {
-    ALL("All"),
-    LOCAL("Local"),
-    ONLINE("YT & Ext"),
-    RADIO("Radio")
-}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -118,16 +133,26 @@ fun PlaylistDetailScreen(
     onRenamePlaylist: (Long, String, String) -> Unit = { _, _, _ -> },
     onDeletePlaylist: (Long) -> Unit = {},
     onAddTracksToQueue: (List<Track>) -> Unit = {},
+    pickerState: PlaylistPickerUiState = PlaylistPickerUiState(),
+    onSelectPickerPlatform: (PlaylistPickerPlatform) -> Unit = {},
+    onPickerQueryChanged: (String) -> Unit = {},
+    onSubmitPickerSearch: (String?) -> Unit = {},
+    onOpenExtensionManager: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalSonoraTokens.current
     val view = LocalView.current
+    val focusManager = LocalFocusManager.current
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
+    val cardBorder = if (tokens.subtleBorder != Color.Transparent) {
+        BorderStroke(1.dp, tokens.subtleBorder)
+    } else null
 
     var showTrackPicker by remember { mutableStateOf(false) }
     var reorderMode by remember { mutableStateOf(false) }
+    val dragReorderState = rememberDragReorderState()
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -167,20 +192,12 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.weight(1f)
             )
             if (playlist != null) {
-                FilledTonalButton(
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        showTrackPicker = true
-                    },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
+                LiquidGlassSecondaryButton(
+                    onClick = { showTrackPicker = true },
                     modifier = Modifier.testTag("add_tracks_to_playlist_button")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add")
+                    Text("Add", fontWeight = FontWeight.SemiBold)
                 }
                 IconButton(
                     onClick = {
@@ -213,6 +230,7 @@ fun PlaylistDetailScreen(
         Surface(
             shape = RoundedCornerShape(tokens.heroCornerRadius),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = cardBorder,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -220,8 +238,8 @@ fun PlaylistDetailScreen(
                     .background(
                         Brush.linearGradient(
                             colors = listOf(
-                                tertiary.copy(alpha = 0.20f),
-                                primary.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.06f),
+                                Color.White.copy(alpha = 0.02f),
                                 Color.Transparent
                             )
                         )
@@ -241,35 +259,37 @@ fun PlaylistDetailScreen(
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
                             text = "${playlist.trackCount} ${if (playlist.trackCount == 1) "Unified Track" else "Unified Tracks"}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        val detailMetaLine = remember(
+                            playlist.localCount,
+                            playlist.youtubeCount,
+                            playlist.extensionCount,
+                            playlist.radioCount,
+                            playlist.totalDurationMs
                         ) {
-                            if (playlist.localCount > 0) {
-                                PlaylistMixBadge(text = "${playlist.localCount} Local", color = tertiary)
-                            }
-                            if (playlist.youtubeCount > 0) {
-                                PlaylistMixBadge(text = "${playlist.youtubeCount} YouTube", color = secondary)
-                            }
-                            if (playlist.extensionCount > 0) {
-                                PlaylistMixBadge(text = "${playlist.extensionCount} Extension", color = tokens.emeraldAccent)
-                            }
-                            if (playlist.radioCount > 0) {
-                                PlaylistMixBadge(text = "${playlist.radioCount} Radio", color = HiResGoldAccent)
-                            }
-                            if (playlist.totalDurationMs > 0L) {
-                                PlaylistMixBadge(
-                                    text = formatDurationMs(playlist.totalDurationMs),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            buildList {
+                                if (playlist.localCount > 0) add("${playlist.localCount} Local")
+                                if (playlist.youtubeCount > 0) add("${playlist.youtubeCount} YouTube")
+                                if (playlist.extensionCount > 0) add("${playlist.extensionCount} Extension")
+                                if (playlist.radioCount > 0) add("${playlist.radioCount} Radio")
+                                if (playlist.totalDurationMs > 0L) add(formatDurationMs(playlist.totalDurationMs))
+                            }.joinToString(" · ")
+                        }
+                        if (detailMetaLine.isNotEmpty()) {
+                            Text(
+                                text = detailMetaLine,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (playlist.description.isNotBlank()) {
                             Text(
@@ -288,50 +308,39 @@ fun PlaylistDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Button(
-                            onClick = {
-                                MixaHaptics.confirm(view)
-                                onPlayTracks(playlist.tracks, 0)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = primary),
+                        LiquidGlassPrimaryButton(
+                            onClick = { onPlayTracks(playlist.tracks, 0) },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("playlist_play_mix_button")
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Play Mix")
+                            Text("Play Mix", fontWeight = FontWeight.SemiBold)
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                MixaHaptics.confirm(view)
-                                onPlayTracks(playlist.tracks.shuffled(), 0)
-                            },
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            ),
+                        LiquidGlassSecondaryButton(
+                            onClick = { onPlayTracks(playlist.tracks.shuffled(), 0) },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("playlist_shuffle_mix_button")
                         ) {
-                            Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = secondary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Shuffle")
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Shuffle", fontWeight = FontWeight.SemiBold)
                         }
                         if (playlist.tracks.size > 1) {
-                            FilledTonalButton(
-                                onClick = {
-                                    MixaHaptics.toggle(view, !reorderMode)
-                                    reorderMode = !reorderMode
-                                },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = if (reorderMode) primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = if (reorderMode) primary else MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier.testTag("playlist_reorder_toggle_button")
-                            ) {
-                                Icon(Icons.Rounded.SwapVert, contentDescription = "Toggle reorder controls", modifier = Modifier.size(18.dp))
+                            if (reorderMode) {
+                                LiquidGlassPrimaryButton(
+                                    onClick = { reorderMode = false },
+                                    modifier = Modifier.testTag("playlist_reorder_toggle_button")
+                                ) {
+                                    Icon(Icons.Rounded.SwapVert, contentDescription = "Toggle reorder controls", modifier = Modifier.size(18.dp))
+                                }
+                            } else {
+                                LiquidGlassSecondaryButton(
+                                    onClick = { reorderMode = true },
+                                    modifier = Modifier.testTag("playlist_reorder_toggle_button")
+                                ) {
+                                    Icon(Icons.Rounded.SwapVert, contentDescription = "Toggle reorder controls", modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -362,74 +371,44 @@ fun PlaylistDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = {
-                            MixaHaptics.confirm(view)
-                            showTrackPicker = true
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = primary)
-                    ) {
+                    LiquidGlassPrimaryButton(onClick = { showTrackPicker = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Add Tracks")
+                        Text("Add Tracks", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 140.dp)
+                contentPadding = PaddingValues(bottom = 210.dp)
             ) {
-                itemsIndexed(playlist.tracks, key = { _, t -> t.id }) { index, track ->
+                itemsIndexed(
+                    items = playlist.tracks,
+                    key = { _, t -> t.id },
+                    contentType = { _, _ -> "playlist_track" }
+                ) { index, track ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .dragReorderItem(key = track.id, state = dragReorderState)
                     ) {
                         AnimatedVisibility(
                             visible = reorderMode,
                             enter = fadeIn() + expandHorizontally(),
                             exit = fadeOut() + shrinkHorizontally()
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(tokens.chipCornerRadius),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            DragReorderHandleBadge(
+                                key = track.id,
+                                index = index,
+                                itemCount = playlist.tracks.size,
+                                state = dragReorderState,
+                                onMove = { from, to ->
+                                    onMoveTrack(playlist.tracks, from, to)
+                                },
+                                tag = "playlist_drag_handle_$index",
                                 modifier = Modifier.padding(end = 8.dp)
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    IconButton(
-                                        onClick = {
-                                            if (index > 0) {
-                                                MixaHaptics.tick(view)
-                                                onMoveTrack(playlist.tracks, index, index - 1)
-                                            }
-                                        },
-                                        enabled = index > 0,
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.ArrowUpward,
-                                            contentDescription = "Move up",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (index < playlist.tracks.lastIndex) {
-                                                MixaHaptics.tick(view)
-                                                onMoveTrack(playlist.tracks, index, index + 1)
-                                            }
-                                        },
-                                        enabled = index < playlist.tracks.lastIndex,
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.ArrowDownward,
-                                            contentDescription = "Move down",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            )
                         }
 
                         TrackRowItem(
@@ -455,24 +434,75 @@ fun PlaylistDetailScreen(
     val activePlaylist = playlist
     if (showTrackPicker && activePlaylist != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var pickerQuery by remember { mutableStateOf("") }
-        var sourceFilter by remember { mutableStateOf(TrackPickerSourceFilter.ALL) }
+        var platformDropdownExpanded by remember { mutableStateOf(false) }
         val existingIds = remember(activePlaylist.tracks) { activePlaylist.tracks.map { it.id }.toSet() }
+        val activePlatform = pickerState.selectedPlatform
+        val isRemotePlatform = activePlatform is PlaylistPickerPlatform.YouTubeMusic ||
+            activePlatform is PlaylistPickerPlatform.Extension
 
-        val candidates = remember(availableTracks, pickerQuery, sourceFilter) {
-            availableTracks.filter { track ->
-                val matchesSource = when (sourceFilter) {
-                    TrackPickerSourceFilter.ALL -> true
-                    TrackPickerSourceFilter.LOCAL -> track.source == TrackSource.LOCAL
-                    TrackPickerSourceFilter.ONLINE -> track.source == TrackSource.YOUTUBE || track.source == TrackSource.EXTENSION
-                    TrackPickerSourceFilter.RADIO -> track.source == TrackSource.DIRECT_STREAM
+        val candidates = remember(
+            availableTracks,
+            pickerState.selectedPlatform,
+            pickerState.query,
+            pickerState.remoteTracks,
+            pickerState.isLoading
+        ) {
+            val q = pickerState.query.trim()
+            when (val platform = pickerState.selectedPlatform) {
+                PlaylistPickerPlatform.YouTubeMusic -> {
+                    if (pickerState.remoteTracks.isNotEmpty() || q.isNotEmpty() || pickerState.isLoading) {
+                        pickerState.remoteTracks
+                    } else {
+                        availableTracks.filter { it.source == TrackSource.YOUTUBE }
+                    }
                 }
-                val q = pickerQuery.trim()
-                val matchesQuery = q.isEmpty() ||
-                    track.title.contains(q, ignoreCase = true) ||
-                    track.artist.contains(q, ignoreCase = true) ||
-                    track.album.contains(q, ignoreCase = true)
-                matchesSource && matchesQuery
+                is PlaylistPickerPlatform.Extension -> {
+                    if (pickerState.remoteTracks.isNotEmpty() || q.isNotEmpty() || pickerState.isLoading) {
+                        pickerState.remoteTracks
+                    } else {
+                        availableTracks.filter {
+                            it.source == TrackSource.EXTENSION && it.extensionId == platform.extensionId
+                        }
+                    }
+                }
+                PlaylistPickerPlatform.AllLibrary -> {
+                    availableTracks.filter { track ->
+                        q.isEmpty() ||
+                            track.title.contains(q, ignoreCase = true) ||
+                            track.artist.contains(q, ignoreCase = true) ||
+                            track.album.contains(q, ignoreCase = true)
+                    }
+                }
+                PlaylistPickerPlatform.LocalFiles -> {
+                    availableTracks.filter { track ->
+                        track.source == TrackSource.LOCAL && (
+                            q.isEmpty() ||
+                                track.title.contains(q, ignoreCase = true) ||
+                                track.artist.contains(q, ignoreCase = true) ||
+                                track.album.contains(q, ignoreCase = true)
+                            )
+                    }
+                }
+                PlaylistPickerPlatform.LiveRadio -> {
+                    availableTracks.filter { track ->
+                        track.source == TrackSource.DIRECT_STREAM && (
+                            q.isEmpty() ||
+                                track.title.contains(q, ignoreCase = true) ||
+                                track.artist.contains(q, ignoreCase = true) ||
+                                track.album.contains(q, ignoreCase = true)
+                            )
+                    }
+                }
+            }
+        }
+
+        val platformIcon: (PlaylistPickerPlatform) -> ImageVector = { platform ->
+            when (platform) {
+                PlaylistPickerPlatform.AllLibrary -> Icons.Rounded.LibraryMusic
+                PlaylistPickerPlatform.LocalFiles -> Icons.Rounded.Folder
+                PlaylistPickerPlatform.LiveRadio -> Icons.Rounded.Radio
+                PlaylistPickerPlatform.YouTubeMusic -> Icons.Rounded.MusicNote
+                is PlaylistPickerPlatform.Extension -> Icons.Rounded.Extension
             }
         }
 
@@ -485,7 +515,7 @@ fun PlaylistDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.84f)
+                    .fillMaxHeight(0.86f)
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(horizontal = 20.dp, vertical = 16.dp)
                     .testTag("playlist_add_tracks_sheet"),
@@ -529,35 +559,205 @@ fun PlaylistDetailScreen(
                             )
                         }
                     }
-                    FilledTonalButton(
-                        onClick = {
-                            MixaHaptics.tap(view)
-                            showTrackPicker = false
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
+                    LiquidGlassSecondaryButton(
+                        onClick = { showTrackPicker = false },
+                        modifier = Modifier.testTag("playlist_picker_done_button")
                     ) {
-                        Text("Done")
+                        Text("Done", fontWeight = FontWeight.SemiBold)
                     }
                 }
 
+                // Multi-Platform Dropdown Selector (Local, Radio, YouTube Music, & all .sflx Extensions)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = RoundedCornerShape(tokens.cardCornerRadius),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = cardBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(tokens.cardCornerRadius))
+                            .hapticClickable(kind = MixaHapticKind.TAP) {
+                                platformDropdownExpanded = true
+                            }
+                            .testTag("playlist_picker_platform_dropdown")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White.copy(alpha = 0.08f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = platformIcon(activePlatform),
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "PLATFORM · ${activePlatform.badgeLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = activePlatform.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Icon(
+                                imageVector = if (platformDropdownExpanded) {
+                                    Icons.Rounded.KeyboardArrowUp
+                                } else {
+                                    Icons.Rounded.KeyboardArrowDown
+                                },
+                                contentDescription = "Select track platform",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = platformDropdownExpanded,
+                        onDismissRequest = { platformDropdownExpanded = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(0.88f)
+                    ) {
+                        pickerState.availablePlatforms.forEach { platform ->
+                            val isSelected = platform.id == activePlatform.id
+                            DropdownMenuItem(
+                                text = {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = platform.displayName,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = platform.badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = platformIcon(platform),
+                                        contentDescription = null,
+                                        tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected platform",
+                                            tint = Color.White
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    MixaHaptics.confirm(view)
+                                    platformDropdownExpanded = false
+                                    onSelectPickerPlatform(platform)
+                                },
+                                modifier = Modifier.testTag("playlist_picker_platform_${platform.id}")
+                            )
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Manage .sflx Extensions",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Extension,
+                                    contentDescription = null,
+                                    tint = Color.White
+                                )
+                            },
+                            onClick = {
+                                MixaHaptics.tap(view)
+                                platformDropdownExpanded = false
+                                showTrackPicker = false
+                                onOpenExtensionManager()
+                            },
+                            modifier = Modifier.testTag("playlist_picker_manage_extensions")
+                        )
+                    }
+                }
+
+                val searchPlaceholder = when (activePlatform) {
+                    PlaylistPickerPlatform.YouTubeMusic -> "Search YouTube Music songs…"
+                    is PlaylistPickerPlatform.Extension -> "Search ${activePlatform.displayName} catalog…"
+                    PlaylistPickerPlatform.LocalFiles -> "Filter local FLAC/MP3 tracks…"
+                    PlaylistPickerPlatform.LiveRadio -> "Filter lossless live radio stations…"
+                    PlaylistPickerPlatform.AllLibrary -> "Filter indexed library tracks…"
+                }
+
                 TextField(
-                    value = pickerQuery,
-                    onValueChange = { pickerQuery = it },
-                    placeholder = { Text("Filter local, YouTube & radio tracks…") },
+                    value = pickerState.query,
+                    onValueChange = onPickerQueryChanged,
+                    placeholder = { Text(searchPlaceholder) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
-                        if (pickerQuery.isNotEmpty()) {
-                            IconButton(onClick = {
-                                MixaHaptics.tap(view)
-                                pickerQuery = ""
-                            }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear filter")
+                        if (pickerState.query.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    MixaHaptics.tap(view)
+                                    onPickerQueryChanged("")
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
                             }
                         }
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            focusManager.clearFocus()
+                            if (isRemotePlatform) {
+                                onSubmitPickerSearch(null)
+                            }
+                        }
+                    ),
                     shape = RoundedCornerShape(tokens.cardCornerRadius),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -566,108 +766,178 @@ fun PlaylistDetailScreen(
                         unfocusedIndicatorColor = Color.Transparent,
                         disabledIndicatorColor = Color.Transparent
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (tokens.subtleBorder != Color.Transparent) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = tokens.subtleBorder,
+                                    shape = RoundedCornerShape(tokens.cardCornerRadius)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .testTag("playlist_picker_search_input")
                 )
 
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(TrackPickerSourceFilter.entries, key = { it.name }) { filter ->
-                        FilterChip(
-                            selected = sourceFilter == filter,
-                            onClick = {
-                                MixaHaptics.tap(view)
-                                sourceFilter = filter
-                            },
-                            label = { Text(filter.label) },
-                            border = null,
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                selectedContainerColor = primary.copy(alpha = 0.22f),
-                                selectedLabelColor = primary
-                            )
-                        )
-                    }
-                }
-
-                if (candidates.isEmpty()) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No matching tracks indexed yet. Scan device audio or search Explore to index more tracks.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(candidates, key = { it.id }) { track ->
-                            val alreadyAdded = track.id in existingIds
-                            Surface(
-                                shape = RoundedCornerShape(tokens.cardCornerRadius),
-                                color = if (alreadyAdded) {
-                                    tokens.emeraldAccent.copy(alpha = 0.12f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(tokens.cardCornerRadius))
-                                    .hapticClickable(
-                                        kind = MixaHapticKind.CONFIRM,
-                                        enabled = !alreadyAdded
-                                    ) {
-                                        onAddTrackToThisPlaylist(track)
-                                    }
+                when {
+                    pickerState.isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                CircularProgressIndicator(color = primary)
+                                Text(
+                                    text = if (pickerState.query.isBlank()) {
+                                        "Loading ${activePlatform.displayName}…"
+                                    } else {
+                                        "Searching ${activePlatform.displayName}…"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    pickerState.errorMessage != null -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = pickerState.errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center
+                                )
+                                LiquidGlassSecondaryButton(
+                                    onClick = { onSubmitPickerSearch(pickerState.query) },
+                                    modifier = Modifier.testTag("playlist_picker_retry_button")
                                 ) {
-                                    TrackArtwork(
-                                        artworkUri = track.artworkUri,
-                                        contentDescription = track.title,
-                                        modifier = Modifier.size(44.dp),
-                                        cornerRadius = 10.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = track.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = track.artist,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    SourceFormatBadge(track = track)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (alreadyAdded) {
-                                            tokens.emeraldAccent.copy(alpha = 0.20f)
-                                        } else {
-                                            primary.copy(alpha = 0.16f)
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Retry", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+
+                    candidates.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = when {
+                                    isRemotePlatform && pickerState.query.isBlank() ->
+                                        "Type a song or artist to search ${activePlatform.displayName}."
+                                    isRemotePlatform ->
+                                        "No ${activePlatform.displayName} tracks found for \"${pickerState.query.trim()}\"."
+                                    else ->
+                                        "No matching tracks indexed yet. Switch the platform dropdown above to search YouTube Music or .sflx extensions."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(candidates, key = { it.id }) { track ->
+                                val alreadyAdded = track.id in existingIds
+                                Surface(
+                                    shape = RoundedCornerShape(tokens.cardCornerRadius),
+                                    color = if (alreadyAdded) {
+                                        Color.White.copy(alpha = 0.08f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = cardBorder,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(tokens.cardCornerRadius))
+                                        .hapticClickable(
+                                            kind = MixaHapticKind.CONFIRM,
+                                            enabled = !alreadyAdded
+                                        ) {
+                                            onAddTrackToThisPlaylist(track)
                                         }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = if (alreadyAdded) Icons.Rounded.Check else Icons.Rounded.Add,
-                                            contentDescription = if (alreadyAdded) "Added" else "Add track",
-                                            tint = if (alreadyAdded) tokens.emeraldAccent else primary,
-                                            modifier = Modifier.padding(6.dp).size(18.dp)
+                                        TrackArtwork(
+                                            artworkUri = track.artworkUri,
+                                            contentDescription = track.title,
+                                            modifier = Modifier.size(44.dp),
+                                            cornerRadius = 10.dp
                                         )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = track.artist,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = track.compactTechnicalLine,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.56f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .liquidGlassSurface(
+                                                    spec = if (alreadyAdded) LiquidGlassSpec.PrimaryButton else LiquidGlassSpec.SecondaryButton,
+                                                    cornerRadius = 10.dp
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (alreadyAdded) Icons.Rounded.Check else Icons.Rounded.Add,
+                                                contentDescription = if (alreadyAdded) "Added" else "Add track",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

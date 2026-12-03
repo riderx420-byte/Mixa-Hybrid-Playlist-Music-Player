@@ -7,8 +7,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -35,12 +37,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +77,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.PlaybackState
+import com.example.ui.components.glass.LiquidGlassSpec
+import com.example.ui.components.glass.liquidGlassSurface
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
@@ -104,6 +107,8 @@ fun UpNextPeekOverlay(
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var playlistName by remember { mutableStateOf("Mixa Mix") }
+    var reorderMode by remember { mutableStateOf(false) }
+    val dragReorderState = rememberDragReorderState()
 
     BackHandler(enabled = isExpanded) {
         onExpandedChange(false)
@@ -347,10 +352,20 @@ fun UpNextPeekOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (queue.size > 1) {
+                                FrostedGlassPill(
+                                    icon = Icons.Rounded.SwapVert,
+                                    label = if (reorderMode) "Done" else "Reorder",
+                                    tint = if (reorderMode) WaveformTealPlayed else primaryText,
+                                    isDark = tokens.isDark,
+                                    onClick = { reorderMode = !reorderMode },
+                                    tag = "up_next_reorder_toggle"
+                                )
+                            }
                             if (queue.isNotEmpty()) {
                                 FrostedGlassPill(
                                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                    label = "Save Mix",
+                                    label = "Save",
                                     tint = primaryText,
                                     isDark = tokens.isDark,
                                     onClick = { showSaveDialog = true },
@@ -435,7 +450,15 @@ fun UpNextPeekOverlay(
                     contentPadding = PaddingValues(bottom = 20.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    itemsIndexed(queue) { index, track ->
+                    itemsIndexed(
+                        items = queue,
+                        key = { index, track ->
+                            val occurrence = queue.subList(0, index).count { it.id == track.id }
+                            "${track.id}#$occurrence"
+                        }
+                    ) { index, track ->
+                        val occurrence = queue.subList(0, index).count { it.id == track.id }
+                        val rowKey = "${track.id}#$occurrence"
                         val isCurrent = index == playbackState.currentIndex
                         val itemBg = when {
                             isCurrent && tokens.isDark -> WaveformTealPlayed.copy(alpha = 0.14f)
@@ -447,12 +470,30 @@ fun UpNextPeekOverlay(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .dragReorderItem(key = rowKey, state = dragReorderState)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(itemBg)
                                 .hapticClickable(kind = MixaHapticKind.CONFIRM) { onJumpToIndex(index) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            AnimatedVisibility(
+                                visible = reorderMode,
+                                enter = fadeIn() + expandHorizontally(),
+                                exit = fadeOut() + shrinkHorizontally()
+                            ) {
+                                DragReorderHandleBadge(
+                                    key = rowKey,
+                                    index = index,
+                                    itemCount = queue.size,
+                                    state = dragReorderState,
+                                    onMove = onMoveItem,
+                                    tint = if (dragReorderState.isDragging(rowKey)) WaveformTealPlayed else labelMuted,
+                                    tag = "up_next_drag_handle_$index",
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                            }
+
                             Box(modifier = Modifier.size(44.dp)) {
                                 TrackArtwork(
                                     artworkUri = track.artworkUri,
@@ -506,50 +547,16 @@ fun UpNextPeekOverlay(
 
                             IconButton(
                                 onClick = {
-                                    if (index > 0) {
-                                        MixaHaptics.tick(view)
-                                        onMoveItem(index, index - 1)
-                                    }
-                                },
-                                enabled = index > 0,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ArrowUpward,
-                                    contentDescription = "Move up",
-                                    tint = labelMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    if (index < queue.lastIndex) {
-                                        MixaHaptics.tick(view)
-                                        onMoveItem(index, index + 1)
-                                    }
-                                },
-                                enabled = index < queue.lastIndex,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ArrowDownward,
-                                    contentDescription = "Move down",
-                                    tint = labelMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
                                     MixaHaptics.reject(view)
                                     onRemoveItem(index)
                                 },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.Close,
                                     contentDescription = "Remove from queue",
                                     tint = labelMuted,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -617,64 +624,37 @@ fun FrostedGlassPill(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalSonoraTokens.current
-    val pillShape = RoundedCornerShape(tokens.chipCornerRadius.coerceAtLeast(16.dp))
-    val baseFill = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.06f)
-    val rimStroke = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
-
+    val resolvedTint = if (!tokens.glassmorphismEnabled && !isDark) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        tint
+    }
     Box(
         modifier = modifier
-            .clip(pillShape)
-            .background(baseFill)
-            .drawWithContent {
-                drawContent()
-                drawRoundRect(
-                    color = rimStroke,
-                    cornerRadius = CornerRadius(
-                        tokens.chipCornerRadius.coerceAtLeast(16.dp).toPx(),
-                        tokens.chipCornerRadius.coerceAtLeast(16.dp).toPx()
-                    ),
-                    style = Stroke(width = 1f)
-                )
-            }
+            .liquidGlassSurface(
+                spec = LiquidGlassSpec.SecondaryButton,
+                cornerRadius = 999.dp,
+                elevation = 6.dp
+            )
             .hapticClickable(kind = MixaHapticKind.TAP, onClick = onClick)
             .testTag(tag)
     ) {
-        // Subtle inner frosted sheen highlight (softly blurred on Android 12+)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.blur(10.dp)
-                    } else {
-                        Modifier
-                    }
-                )
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (isDark) 0.06f else 0.25f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = tint,
+                tint = resolvedTint,
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(7.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = tint
+                color = resolvedTint
             )
         }
     }

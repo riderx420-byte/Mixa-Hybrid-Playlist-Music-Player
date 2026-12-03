@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
@@ -55,6 +56,8 @@ class SonoraPlaybackService : MediaSessionService() {
     private var monitorJob: Job? = null
     private var crossfadeJob: Job? = null
     private var preCuedSignature: String? = null
+    @Volatile
+    private var standbyPreCueFailedSignature: String? = null
     private var isCrossfading: Boolean = false
 
     @Volatile
@@ -198,12 +201,14 @@ class SonoraPlaybackService : MediaSessionService() {
                 if (deck !== activePlayer) return
                 if (!isCrossfading) {
                     preCuedSignature = null
+                    standbyPreCueFailedSignature = null
                 }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (deck !== activePlayer) return
                 preCuedSignature = null
+                standbyPreCueFailedSignature = null
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
                 ) {
@@ -240,6 +245,15 @@ class SonoraPlaybackService : MediaSessionService() {
                     deck.seekToNextMediaItem()
                     deck.prepare()
                     deck.play()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (deck !== activePlayer) {
+                    // Never allow a broken standby pre-cue to kill active track playback or silently brick next track;
+                    // mark this signature failed so outgoing falls back to normal timeline advance & full error recovery.
+                    standbyPreCueFailedSignature = preCuedSignature
+                    resetStandbyDeck()
                 }
             }
 
@@ -320,7 +334,7 @@ class SonoraPlaybackService : MediaSessionService() {
         if (nextIndex !in 0 until count) return
         val items = (0 until count).map { source.getMediaItemAt(it) }
         val signature = "$count:$nextIndex:${items[nextIndex].mediaId}"
-        if (preCuedSignature == signature) return
+        if (preCuedSignature == signature || standbyPreCueFailedSignature == signature) return
 
         standbyPlayer.stop()
         standbyPlayer.setAudioAttributes(audioAttributes, false)
@@ -340,10 +354,18 @@ class SonoraPlaybackService : MediaSessionService() {
         durationMs: Long
     ) {
         if (isCrossfading) return
+        if (incoming.playerError != null ||
+            incoming.playbackState == Player.STATE_IDLE ||
+            incoming.mediaItemCount == 0
+        ) {
+            resetStandbyDeck()
+            return
+        }
         val app = application as SonoraApplication
         crossfadeJob?.cancel()
         crossfadeJob = serviceScope.launch {
             isCrossfading = true
+            var swappedActivePlayer = false
             try {
                 // Ensure outgoing holds at track boundary instead of snapping into next item
                 outgoing.pauseAtEndOfMediaItems = true
@@ -351,11 +373,23 @@ class SonoraPlaybackService : MediaSessionService() {
                 incoming.playWhenReady = true
                 incoming.play()
 
-                // Briefly allow buffered startup if pre-cued remote stream is still finishing headers
+                // Allow pre-cued remote / extension stream up to 2.5s to finish resolving headers/ISRC
                 var waitMs = 0L
-                while (incoming.playbackState == Player.STATE_BUFFERING && waitMs < 900L && isActive) {
-                    delay(40L)
-                    waitMs += 40L
+                while (incoming.playbackState == Player.STATE_BUFFERING &&
+                    incoming.playerError == null &&
+                    waitMs < 2_500L &&
+                    isActive
+                ) {
+                    delay(50L)
+                    waitMs += 50L
+                }
+
+                // If incoming deck failed or never became ready, abort cleanly without taking over activePlayer
+                if (incoming.playerError != null ||
+                    incoming.playbackState == Player.STATE_IDLE ||
+                    incoming.playbackState == Player.STATE_ENDED
+                ) {
+                    return@launch
                 }
 
                 // Hand over MediaSession + AudioFocus cleanly to incoming deck
@@ -368,6 +402,7 @@ class SonoraPlaybackService : MediaSessionService() {
 
                 activePlayer = incoming
                 standbyPlayer = outgoing
+                swappedActivePlayer = true
                 mediaSession?.player = incoming
 
                 if (incoming.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
@@ -389,13 +424,21 @@ class SonoraPlaybackService : MediaSessionService() {
                     delay(33L)
                 }
             } finally {
-                if (activePlayer === incoming) {
+                if (swappedActivePlayer) {
+                    if (activePlayer === incoming) {
+                        incoming.volume = 1f
+                    }
+                    outgoing.pause()
+                    outgoing.stop()
+                    outgoing.clearMediaItems()
+                    outgoing.volume = 1f
+                } else {
+                    outgoing.volume = 1f
+                    incoming.pause()
+                    incoming.stop()
+                    incoming.clearMediaItems()
                     incoming.volume = 1f
                 }
-                outgoing.pause()
-                outgoing.stop()
-                outgoing.clearMediaItems()
-                outgoing.volume = 1f
                 isCrossfading = false
                 preCuedSignature = null
                 if (activePlayer.isPlaying && crossfadeDurationSeconds > 0) {

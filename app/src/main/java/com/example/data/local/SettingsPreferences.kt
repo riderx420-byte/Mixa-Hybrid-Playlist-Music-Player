@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.map
 
 private val Context.sonoraDataStore: DataStore<Preferences> by preferencesDataStore(name = "sonora_settings")
 
+@Immutable
 data class UserAudioSettings(
     val autoRadioEnabled: Boolean = true,
     val preferOpusStream: Boolean = true,
@@ -30,11 +32,12 @@ data class UserAudioSettings(
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqBandLevels: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
     val bassBoostStrength: Int = 0,
-    val themeMode: ThemeMode = ThemeMode.DARK,
-    val themeAccent: ThemeAccent = ThemeAccent.CORAL_STUDIO,
+    val themeMode: ThemeMode = ThemeMode.AMOLED,
+    val themeAccent: ThemeAccent = ThemeAccent.MONOCHROME,
     val useDynamicColor: Boolean = false,
     val cornerStyle: ThemeCornerStyle = ThemeCornerStyle.ROUNDED,
     val playerBackdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.GRADIENT,
+    val glassmorphismEnabled: Boolean = true,
     val ytMusicCookie: String? = null,
     val ytAccountLabel: String? = null,
     val ytSelectedEmail: String? = null,
@@ -61,6 +64,7 @@ class SettingsPreferences(private val context: Context) {
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val CORNER_STYLE = stringPreferencesKey("theme_corner_style")
         val PLAYER_BACKDROP = stringPreferencesKey("player_backdrop_style")
+        val GLASSMORPHISM_ENABLED = booleanPreferencesKey("glassmorphism_enabled")
         val YTM_COOKIE = stringPreferencesKey("yt_music_cookie")
         val YTM_ACCOUNT_LABEL = stringPreferencesKey("yt_account_label")
         val YTM_SELECTED_EMAIL = stringPreferencesKey("yt_selected_email")
@@ -82,11 +86,11 @@ class SettingsPreferences(private val context: Context) {
 
         val themeMode = prefs[Keys.THEME_MODE]?.let {
             runCatching { ThemeMode.valueOf(it) }.getOrNull()
-        } ?: ThemeMode.DARK
+        } ?: ThemeMode.AMOLED
 
         val themeAccent = prefs[Keys.THEME_ACCENT]?.let {
             runCatching { ThemeAccent.valueOf(it) }.getOrNull()
-        } ?: ThemeAccent.CORAL_STUDIO
+        } ?: ThemeAccent.MONOCHROME
 
         val cornerStyle = prefs[Keys.CORNER_STYLE]?.let {
             runCatching { ThemeCornerStyle.valueOf(it) }.getOrNull()
@@ -111,6 +115,7 @@ class SettingsPreferences(private val context: Context) {
             useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
             cornerStyle = cornerStyle,
             playerBackdropStyle = backdropStyle,
+            glassmorphismEnabled = prefs[Keys.GLASSMORPHISM_ENABLED] ?: true,
             ytMusicCookie = prefs[Keys.YTM_COOKIE]?.takeIf { it.isNotBlank() },
             ytAccountLabel = prefs[Keys.YTM_ACCOUNT_LABEL]?.takeIf { it.isNotBlank() },
             ytSelectedEmail = prefs[Keys.YTM_SELECTED_EMAIL]?.takeIf { it.isNotBlank() },
@@ -156,6 +161,10 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setPlayerBackdropStyle(style: PlayerBackdropStyle) {
         context.sonoraDataStore.edit { it[Keys.PLAYER_BACKDROP] = style.name }
+    }
+
+    suspend fun setGlassmorphismEnabled(enabled: Boolean) {
+        context.sonoraDataStore.edit { it[Keys.GLASSMORPHISM_ENABLED] = enabled }
     }
 
     suspend fun setCrossfadeDurationSeconds(seconds: Int) {

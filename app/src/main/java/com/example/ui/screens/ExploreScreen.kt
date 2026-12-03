@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,7 +48,9 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,12 +58,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -72,6 +75,11 @@ import com.example.domain.model.Track
 import com.example.ui.ExploreUiState
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.TrackRowItem
+import com.example.ui.components.glass.LiquidGlassBackdropHost
+import com.example.ui.components.glass.LiquidGlassFilterChip
+import com.example.ui.components.glass.LiquidGlassSecondaryButton
+import com.example.ui.components.nitro.NitroCollapsibleLargeTitleHeader
+import com.example.ui.components.nitro.NitroSearchCapsule
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
@@ -136,329 +144,40 @@ fun ExploreScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Top Platform Dropdown Selector
-        Box(modifier = Modifier.fillMaxWidth()) {
-            val activeSource = uiState.selectedSource
-            val isExtensionActive = activeSource is ExploreSource.ExtensionProvider
-            val sourceAccent = if (isExtensionActive) tokens.emeraldAccent else primary
-            val sourceModeLabel = when (activeSource) {
-                ExploreSource.YouTubeMusic -> "Native InnerTube"
-                is ExploreSource.ExtensionProvider -> if (activeSource.isMetadataOnly) {
-                    "ISRC Cross-Match"
-                } else {
-                    "Direct Stream"
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(tokens.cardCornerRadius),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(tokens.cardCornerRadius))
-                    .hapticClickable(kind = MixaHapticKind.TAP) {
-                        platformMenuExpanded = true
-                    }
-                    .testTag("explore_platform_dropdown")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(sourceAccent.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isExtensionActive) Icons.Rounded.Extension else Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = sourceAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "PLATFORM",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = activeSource.displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = sourceAccent.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = sourceModeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = sourceAccent,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                        Icon(
-                            imageVector = if (platformMenuExpanded) {
-                                Icons.Rounded.KeyboardArrowUp
-                            } else {
-                                Icons.Rounded.KeyboardArrowDown
-                            },
-                            contentDescription = "Select streaming platform",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            DropdownMenu(
-                expanded = platformMenuExpanded,
-                onDismissRequest = { platformMenuExpanded = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(0.90f)
-            ) {
-                uiState.availableSources.forEach { source ->
-                    val isSelected = source.id == activeSource.id
-                    val isExt = source is ExploreSource.ExtensionProvider
-                    val badge = when (source) {
-                        ExploreSource.YouTubeMusic -> "Native"
-                        is ExploreSource.ExtensionProvider -> if (source.isMetadataOnly) "ISRC" else "Direct"
-                    }
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = source.displayName,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = (if (isExt) tokens.emeraldAccent else primary).copy(alpha = 0.16f)
-                                ) {
-                                    Text(
-                                        text = badge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isExt) tokens.emeraldAccent else primary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isExt) Icons.Rounded.Extension else Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = if (isSelected) primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Active platform",
-                                    tint = primary
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        onClick = {
-                            MixaHaptics.confirm(view)
-                            platformMenuExpanded = false
-                            onSelectSource(source)
-                        },
-                        modifier = Modifier.testTag("explore_source_${source.id}")
-                    )
-                }
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = "Manage .sflx Extensions",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Extension,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                    },
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        platformMenuExpanded = false
-                        onOpenExtensionManager()
-                    },
-                    modifier = Modifier.testTag("explore_dropdown_manage_extensions")
-                )
-            }
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerTopPadding = with(density) {
+        if (headerHeightPx > 0) headerHeightPx.toDp() + 6.dp else 184.dp
+    }
+    val listState = rememberLazyListState()
+    val isHeaderCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 16
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Search Box
-        TextField(
-            value = uiState.query,
-            onValueChange = onQueryChanged,
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.label_search_hint),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = "Search")
-            },
-            trailingIcon = {
-                if (uiState.query.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            MixaHaptics.tap(view)
-                            onQueryChanged("")
-                        },
-                        modifier = Modifier.testTag("clear_search_button")
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                    }
-                }
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(
-                onSearch = {
-                    MixaHaptics.confirm(view)
-                    focusManager.clearFocus()
-                    onSubmitSearch(null)
-                }
-            ),
-            shape = RoundedCornerShape(tokens.cardCornerRadius),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("explore_search_input")
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Filter Chips (Songs / Albums / Artists)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            SearchFilter.entries.forEach { filter ->
-                FilterChip(
-                    selected = uiState.selectedFilter == filter,
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        onSelectFilter(filter)
-                    },
-                    label = { Text(filter.label) },
-                    border = null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        selectedContainerColor = primary.copy(alpha = 0.24f),
-                        selectedLabelColor = primary
-                    ),
-                    modifier = Modifier.testTag("search_filter_${filter.name.lowercase()}")
-                )
-            }
+    }
+    val activeSource = uiState.selectedSource
+    val isExtensionActive = activeSource is ExploreSource.ExtensionProvider
+    val sourceModeLabel = when (activeSource) {
+        ExploreSource.YouTubeMusic -> "Native InnerTube"
+        is ExploreSource.ExtensionProvider -> if (activeSource.isMetadataOnly) {
+            "ISRC Cross-Match"
+        } else {
+            "Direct Stream"
         }
+    }
 
-        // Live InnerTube Search Suggestions
-        if (uiState.suggestions.isNotEmpty() && !uiState.hasSearched) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-            ) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    uiState.suggestions.take(6).forEach { suggestion ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .hapticClickable(kind = MixaHapticKind.CONFIRM) {
-                                    focusManager.clearFocus()
-                                    onSubmitSearch(suggestion)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = suggestion,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
+    LiquidGlassBackdropHost(
+        modifier = modifier.fillMaxSize(),
+        backdropContent = {
         LazyColumn(
+            state = listState,
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 140.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = headerTopPadding,
+                bottom = 210.dp
+            ),
             modifier = Modifier.fillMaxSize()
         ) {
             if (!uiState.hasSearched) {
@@ -485,7 +204,7 @@ fun ExploreScreen(
                     }
                     item(key = "recent_searches_row") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(searchHistory, key = { it }) { query ->
+                            items(searchHistory, key = { it }, contentType = { "history_chip" }) { query ->
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -607,7 +326,11 @@ fun ExploreScreen(
                             color = primary
                         )
                     }
-                    itemsIndexed(accountOnlyList, key = { _, t -> "acct_${t.id}" }) { idx, track ->
+                    itemsIndexed(
+                        items = accountOnlyList,
+                        key = { _, t -> "acct_${t.id}" },
+                        contentType = { _, _ -> "explore_track" }
+                    ) { idx, track ->
                         ExploreTrackCard(
                             track = track,
                             isCurrent = playbackState.currentTrack?.id == track.id,
@@ -669,7 +392,11 @@ fun ExploreScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(chartTracks, key = { _, t -> "feat_${t.id}" }) { idx, track ->
+                    itemsIndexed(
+                        items = chartTracks,
+                        key = { _, t -> "feat_${t.id}" },
+                        contentType = { _, _ -> "explore_track" }
+                    ) { idx, track ->
                         val combinedIdx = (accountOnlyList.size + idx).coerceIn(0, combinedTrendingTracks.lastIndex)
                         ExploreTrackCard(
                             track = track,
@@ -714,7 +441,11 @@ fun ExploreScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(uiState.searchResults, key = { _, t -> "res_${t.id}" }) { idx, track ->
+                    itemsIndexed(
+                        items = uiState.searchResults,
+                        key = { _, t -> "res_${t.id}" },
+                        contentType = { _, _ -> "explore_track" }
+                    ) { idx, track ->
                         ExploreTrackCard(
                             track = track,
                             isCurrent = playbackState.currentTrack?.id == track.id,
@@ -731,7 +462,216 @@ fun ExploreScreen(
                 }
             }
         }
-    }
+        },
+        overlayContent = {
+            NitroCollapsibleLargeTitleHeader(
+                title = "Explore",
+                subtitle = "${activeSource.displayName} · $sourceModeLabel",
+                isCollapsed = isHeaderCollapsed,
+                onMeasuredHeightPx = { headerHeightPx = it },
+                modifier = Modifier.align(Alignment.TopCenter),
+                actions = {
+                    Box {
+                        LiquidGlassSecondaryButton(
+                            onClick = { platformMenuExpanded = true },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.testTag("explore_platform_dropdown")
+                        ) {
+                            Icon(
+                                imageVector = if (isExtensionActive) Icons.Rounded.Extension else Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = activeSource.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = if (platformMenuExpanded) {
+                                    Icons.Rounded.KeyboardArrowUp
+                                } else {
+                                    Icons.Rounded.KeyboardArrowDown
+                                },
+                                contentDescription = "Select streaming platform",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = platformMenuExpanded,
+                            onDismissRequest = { platformMenuExpanded = false },
+                            containerColor = Color(0xFF121216)
+                        ) {
+                            uiState.availableSources.forEach { source ->
+                                val isSelected = source.id == activeSource.id
+                                val isExt = source is ExploreSource.ExtensionProvider
+                                val badge = when (source) {
+                                    ExploreSource.YouTubeMusic -> "Native"
+                                    is ExploreSource.ExtensionProvider -> if (source.isMetadataOnly) "ISRC" else "Direct"
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = source.displayName,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(start = 8.dp)
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isExt) Icons.Rounded.Extension else Icons.Rounded.MusicNote,
+                                            contentDescription = null,
+                                            tint = if (isSelected) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Active platform",
+                                                tint = primary
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        MixaHaptics.confirm(view)
+                                        platformMenuExpanded = false
+                                        onSelectSource(source)
+                                    },
+                                    modifier = Modifier.testTag("explore_source_${source.id}")
+                                )
+                            }
+
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.08f),
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Manage .sflx Extensions",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Extension,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                onClick = {
+                                    MixaHaptics.tap(view)
+                                    platformMenuExpanded = false
+                                    onOpenExtensionManager()
+                                },
+                                modifier = Modifier.testTag("explore_dropdown_manage_extensions")
+                            )
+                        }
+                    }
+                },
+                bottomContent = {
+                    NitroSearchCapsule(
+                        value = uiState.query,
+                        onValueChange = onQueryChanged,
+                        placeholder = stringResource(R.string.label_search_hint),
+                        onSearch = {
+                            focusManager.clearFocus()
+                            onSubmitSearch(null)
+                        },
+                        onClear = { onQueryChanged("") },
+                        inputTestTag = "explore_search_input",
+                        clearTestTag = "clear_search_button"
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SearchFilter.entries.forEach { filter ->
+                            val selected = uiState.selectedFilter == filter
+                            LiquidGlassFilterChip(
+                                selected = selected,
+                                onClick = { onSelectFilter(filter) },
+                                modifier = Modifier.testTag("search_filter_${filter.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    if (uiState.suggestions.isNotEmpty() && !uiState.hasSearched) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xEE121216),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                uiState.suggestions.take(6).forEach { suggestion ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .hapticClickable(kind = MixaHapticKind.CONFIRM) {
+                                                focusManager.clearFocus()
+                                                onSubmitSearch(suggestion)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = suggestion,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            )
+        }
+    )
 
     playlistDialogTrack?.let { track ->
         AddToPlaylistDialog(

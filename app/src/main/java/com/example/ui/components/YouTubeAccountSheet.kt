@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,14 +28,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Login
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
@@ -60,6 +61,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -372,7 +375,7 @@ fun YouTubeAccountSheet(
                                     .weight(1f)
                                     .testTag("yt_sign_out_button")
                             ) {
-                                Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Sign Out", maxLines = 1)
                             }
@@ -544,7 +547,7 @@ fun YouTubeAccountSheet(
                                 .fillMaxWidth()
                                 .testTag("yt_google_signin_button")
                         ) {
-                            Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(if (showWebLogin) "Hide Sign-In Window" else "Open Google Sign-In Browser")
                         }
@@ -614,9 +617,27 @@ fun YouTubeAccountSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
+                        var cookieHeaderDragY by remember { mutableFloatStateOf(0f) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .pointerInput(showManualCookie) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = { cookieHeaderDragY = 0f },
+                                        onVerticalDrag = { _, dragAmount ->
+                                            cookieHeaderDragY += dragAmount
+                                            if (cookieHeaderDragY > 32f && !showManualCookie) {
+                                                showManualCookie = true
+                                                cookieHeaderDragY = 0f
+                                            } else if (cookieHeaderDragY < -32f && showManualCookie) {
+                                                showManualCookie = false
+                                                cookieHeaderDragY = 0f
+                                            }
+                                        },
+                                        onDragEnd = { cookieHeaderDragY = 0f },
+                                        onDragCancel = { cookieHeaderDragY = 0f }
+                                    )
+                                }
                                 .hapticClickable { showManualCookie = !showManualCookie },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically

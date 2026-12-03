@@ -28,10 +28,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Folder
@@ -40,23 +42,21 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.VerifiedUser
-import com.example.data.streams.HiResStreamCatalog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,7 +65,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.streams.HiResStreamCatalog
 import com.example.domain.model.PlaybackState
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
@@ -81,6 +84,13 @@ import com.example.ui.LibraryTab
 import com.example.ui.LibraryUiState
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.TrackRowItem
+import com.example.ui.components.glass.LiquidGlassBackdropHost
+import com.example.ui.components.glass.LiquidGlassFilterChip
+import com.example.ui.components.glass.LiquidGlassIconButton
+import com.example.ui.components.glass.LiquidGlassPrimaryButton
+import com.example.ui.components.glass.LiquidGlassSecondaryButton
+import com.example.ui.components.glass.LiquidGlassSpec
+import com.example.ui.components.nitro.NitroCollapsibleLargeTitleHeader
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
@@ -112,9 +122,6 @@ fun LibraryScreen(
 ) {
     val tokens = LocalSonoraTokens.current
     val view = LocalView.current
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val tertiary = MaterialTheme.colorScheme.tertiary
     val context = LocalContext.current
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -144,6 +151,7 @@ fun LibraryScreen(
     }
 
     var playlistDialogTrack by remember { mutableStateOf<Track?>(null) }
+    var showLibraryActionsMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(hasAudioPermission) {
         if (hasAudioPermission && uiState.localTracks.isEmpty()) {
@@ -162,388 +170,369 @@ fun LibraryScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        Spacer(modifier = Modifier.height(8.dp))
+    val density = LocalDensity.current
+    var floatingHeaderHeightPx by remember { mutableIntStateOf(0) }
+    val floatingHeaderTopPadding = with(density) {
+        if (floatingHeaderHeightPx > 0) floatingHeaderHeightPx.toDp() + 6.dp else 132.dp
+    }
+    val foldersListState = rememberLazyListState()
+    val tracksListState = rememberLazyListState()
+    val isFoldersGrid = uiState.selectedTab == LibraryTab.FOLDERS && uiState.selectedFolder == null
+    val isHeaderCollapsed by remember(isFoldersGrid) {
+        derivedStateOf {
+            val activeState = if (isFoldersGrid) foldersListState else tracksListState
+            activeState.firstVisibleItemIndex > 0 || activeState.firstVisibleItemScrollOffset > 16
+        }
+    }
 
-        // Studio Library Header
-        Surface(
-            shape = RoundedCornerShape(tokens.heroCornerRadius),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+    LiquidGlassBackdropHost(
+        modifier = modifier.fillMaxSize(),
+        backdropContent = {
             Column(
                 modifier = Modifier
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                primary.copy(alpha = 0.16f),
-                                tertiary.copy(alpha = 0.10f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .padding(16.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "MIXA STUDIO",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = primary
-                        )
-                        Text(
-                            text = "Unified Library",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${uiState.localTracks.size} Local • ${uiState.directStreamTracks.size} Hi-Res • ${uiState.favoriteTracks.size} Liked",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                if (isFoldersGrid) {
+                    if (uiState.folders.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = floatingHeaderTopPadding)
+                        ) {
+                            EmptyLibraryState(
+                                hasPermission = hasAudioPermission,
+                                onRequestPermission = { permissionLauncher.launch(audioPermission) },
+                                onImportFile = { documentPickerLauncher.launch(arrayOf("audio/*")) }
+                            )
+                        }
+                    } else {
+                        val folderEntries = remember(uiState.folders) { uiState.folders.entries.toList() }
+                        LazyColumn(
+                            state = foldersListState,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(top = floatingHeaderTopPadding, bottom = 210.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(folderEntries, key = { it.key }, contentType = { "folder_row" }) { (folderName, tracks) ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .hapticClickable(kind = MixaHapticKind.TAP) { onSelectFolder(folderName) }
+                                        .testTag("folder_item_$folderName")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(tokens.chipCornerRadius))
+                                                .background(Color.White.copy(alpha = 0.08f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Folder,
+                                                contentDescription = null,
+                                                tint = Color.White
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = folderName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = Color.White
+                                            )
+                                            Text(
+                                                text = "${tracks.size} audio tracks",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    IconButton(
-                        onClick = {
-                            MixaHaptics.tap(view)
-                            onOpenAccountSheet()
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("open_account_sheet_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isYoutubeSignedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.AccountCircle,
-                            contentDescription = "YouTube Music Account",
-                            tint = if (isYoutubeSignedIn) tokens.emeraldAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                } else {
+                    if (displayedTracks.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = floatingHeaderTopPadding)
+                        ) {
+                            EmptyLibraryState(
+                                hasPermission = hasAudioPermission,
+                                onRequestPermission = { permissionLauncher.launch(audioPermission) },
+                                onImportFile = { documentPickerLauncher.launch(arrayOf("audio/*")) }
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            state = tracksListState,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(top = floatingHeaderTopPadding, bottom = 210.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            if (uiState.selectedTab == LibraryTab.FOLDERS && uiState.selectedFolder != null) {
+                                item(key = "selected_folder_back_row") {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    ) {
+                                        IconButton(onClick = {
+                                            MixaHaptics.tap(view)
+                                            onSelectFolder(null)
+                                        }) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "Back to folders",
+                                                tint = Color.White
+                                            )
+                                        }
+                                        Text(
+                                            text = uiState.selectedFolder,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                            itemsIndexed(
+                                items = displayedTracks,
+                                key = { _, t -> t.id },
+                                contentType = { _, _ -> "track_row" }
+                            ) { index, track ->
+                                val canDeleteStream = uiState.selectedTab == LibraryTab.DIRECT_STREAMS &&
+                                    !HiResStreamCatalog.isCuratedStation(track.id)
+                                TrackRowItem(
+                                    track = track,
+                                    isCurrent = playbackState.currentTrack?.id == track.id,
+                                    isPlaying = playbackState.isPlaying,
+                                    isFavorite = track.id in favoriteIds || track.isFavorite,
+                                    onClick = { onPlayTrackList(displayedTracks, index) },
+                                    onToggleFavorite = { onToggleFavorite(track) },
+                                    onPlayNext = { onPlayNext(track) },
+                                    onAddToQueue = { onAddToQueue(track) },
+                                    onAddToPlaylist = { playlistDialogTrack = track },
+                                    onStartRadio = { onStartRadio(track) },
+                                    onDeleteDirectStream = if (canDeleteStream) {
+                                        { onDeleteDirectStream(track.id) }
+                                    } else {
+                                        null
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Button(
-                        onClick = {
-                            MixaHaptics.confirm(view)
-                            if (hasAudioPermission) {
-                                onScanLocalMedia()
-                            } else {
-                                permissionLauncher.launch(audioPermission)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = primary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("scan_device_button")
-                    ) {
-                        if (uiState.isScanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
+            }
+        },
+        overlayContent = {
+            NitroCollapsibleLargeTitleHeader(
+                title = "Library",
+                subtitle = "${uiState.localTracks.size} Local · ${uiState.directStreamTracks.size} Hi-Res · ${uiState.favoriteTracks.size} Liked",
+                isCollapsed = isHeaderCollapsed,
+                onMeasuredHeightPx = { floatingHeaderHeightPx = it },
+                modifier = Modifier.align(Alignment.TopCenter),
+                actions = {
+                    if (displayedTracks.isNotEmpty() && !isFoldersGrid) {
+                        LiquidGlassPrimaryButton(
+                            onClick = { onPlayTrackList(displayedTracks, 0) },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("play_all_library_button")
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (hasAudioPermission) stringResource(R.string.action_scan_library) else "Grant & Scan",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    FilledTonalButton(
-                        onClick = {
-                            MixaHaptics.tap(view)
-                            documentPickerLauncher.launch(arrayOf("audio/*"))
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("import_audio_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AudioFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.action_import_audio),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = uiState.statusBanner != null,
-            enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-            exit = fadeOut(tween(180)) + shrinkVertically(tween(220))
-        ) {
-            uiState.statusBanner?.let { msg ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = {
-                            MixaHaptics.tap(view)
-                            onClearBanner()
-                        }) {
-                            Text("OK")
+                            Text(
+                                text = "Play",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
-                }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Filter Chips
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(LibraryTab.entries) { tab ->
-                val selected = uiState.selectedTab == tab
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        onSelectTab(tab)
-                    },
-                    label = { Text(tab.label) },
-                    border = null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        selectedContainerColor = primary.copy(alpha = 0.24f),
-                        selectedLabelColor = primary
-                    ),
-                    modifier = Modifier.testTag("library_tab_${tab.name.lowercase()}")
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (uiState.selectedTab == LibraryTab.FOLDERS && uiState.selectedFolder == null) {
-            // Folder grid/list
-            if (uiState.folders.isEmpty()) {
-                EmptyLibraryState(
-                    hasPermission = hasAudioPermission,
-                    onRequestPermission = { permissionLauncher.launch(audioPermission) },
-                    onImportFile = { documentPickerLauncher.launch(arrayOf("audio/*")) }
-                )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 140.dp)
-                ) {
-                    items(uiState.folders.entries.toList(), key = { it.key }) { (folderName, tracks) ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .hapticClickable(kind = MixaHapticKind.TAP) { onSelectFolder(folderName) }
-                                .testTag("folder_item_$folderName")
+                    Box {
+                        LiquidGlassIconButton(
+                            onClick = { showLibraryActionsMenu = true },
+                            spec = LiquidGlassSpec.SecondaryButton,
+                            modifier = Modifier.testTag("library_actions_menu_button")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(tokens.chipCornerRadius))
-                                        .background(secondary.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                            if (uiState.isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Library actions",
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showLibraryActionsMenu,
+                            onDismissRequest = { showLibraryActionsMenu = false },
+                            containerColor = Color(0xFF111114)
+                        ) {
+                            if (displayedTracks.isNotEmpty() && !isFoldersGrid) {
+                                DropdownMenuItem(
+                                    text = { Text("Shuffle All", color = Color.White) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = Color.White)
+                                    },
+                                    onClick = {
+                                        MixaHaptics.confirm(view)
+                                        showLibraryActionsMenu = false
+                                        onPlayTrackList(displayedTracks.shuffled(), 0)
+                                    },
+                                    modifier = Modifier.testTag("shuffle_library_button")
+                                )
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (hasAudioPermission) stringResource(R.string.action_scan_library) else "Grant & Scan Device",
+                                        color = Color.White
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White)
+                                },
+                                onClick = {
+                                    MixaHaptics.tap(view)
+                                    showLibraryActionsMenu = false
+                                    if (hasAudioPermission) {
+                                        onScanLocalMedia()
+                                    } else {
+                                        permissionLauncher.launch(audioPermission)
+                                    }
+                                },
+                                modifier = Modifier.testTag("scan_device_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_import_audio), color = Color.White) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.AudioFile, contentDescription = null, tint = Color.White)
+                                },
+                                onClick = {
+                                    MixaHaptics.tap(view)
+                                    showLibraryActionsMenu = false
+                                    documentPickerLauncher.launch(arrayOf("audio/*"))
+                                },
+                                modifier = Modifier.testTag("import_audio_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add Lossless Stream URL", color = Color.White) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.AddLink, contentDescription = null, tint = Color.White)
+                                },
+                                onClick = {
+                                    MixaHaptics.tap(view)
+                                    showLibraryActionsMenu = false
+                                    onOpenAddHiResStream()
+                                },
+                                modifier = Modifier.testTag("library_add_hires_stream_button")
+                            )
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isYoutubeSignedIn) "YouTube Music Account (Connected)" else "YouTube Music Account",
+                                        color = Color.White
+                                    )
+                                },
+                                leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Folder,
+                                        imageVector = if (isYoutubeSignedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.AccountCircle,
                                         contentDescription = null,
-                                        tint = secondary
+                                        tint = Color.White
                                     )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                },
+                                onClick = {
+                                    MixaHaptics.tap(view)
+                                    showLibraryActionsMenu = false
+                                    onOpenAccountSheet()
+                                },
+                                modifier = Modifier.testTag("open_account_sheet_button")
+                            )
+                        }
+                    }
+                },
+                bottomContent = {
+                    AnimatedVisibility(
+                        visible = uiState.statusBanner != null,
+                        enter = fadeIn(tween(180)) + expandVertically(tween(220)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(220))
+                    ) {
+                        uiState.statusBanner?.let { msg ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Text(
-                                        text = folderName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${tracks.size} audio tracks",
+                                        text = msg,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = Color.White,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    TextButton(onClick = {
+                                        MixaHaptics.tap(view)
+                                        onClearBanner()
+                                    }) {
+                                        Text("OK", color = Color.White)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
-        } else {
-            if (uiState.selectedTab == LibraryTab.FOLDERS && uiState.selectedFolder != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                ) {
-                    IconButton(onClick = {
-                        MixaHaptics.tap(view)
-                        onSelectFolder(null)
-                    }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to folders"
-                        )
-                    }
-                    Text(
-                        text = uiState.selectedFolder,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
 
-            if (uiState.selectedTab == LibraryTab.DIRECT_STREAMS) {
-                FilledTonalButton(
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        onOpenAddHiResStream()
-                    },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = primary.copy(alpha = 0.16f),
-                        contentColor = primary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .testTag("library_add_hires_stream_button")
-                ) {
-                    Icon(Icons.Rounded.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Add Lossless FLAC / WAV / Radio Stream URL", fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            if (displayedTracks.isEmpty()) {
-                EmptyLibraryState(
-                    hasPermission = hasAudioPermission,
-                    onRequestPermission = { permissionLauncher.launch(audioPermission) },
-                    onImportFile = { documentPickerLauncher.launch(arrayOf("audio/*")) }
-                )
-            } else {
-                // Play All / Shuffle bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            MixaHaptics.confirm(view)
-                            onPlayTrackList(displayedTracks, 0)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("play_all_library_button")
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = primary)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_play_all))
-                    }
-                    Button(
-                        onClick = {
-                            MixaHaptics.confirm(view)
-                            val shuffled = displayedTracks.shuffled()
-                            onPlayTrackList(shuffled, 0)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("shuffle_library_button")
-                    ) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = secondary)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_shuffle_all))
-                    }
-                }
-
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 140.dp)
-                ) {
-                    itemsIndexed(displayedTracks, key = { _, t -> t.id }) { index, track ->
-                        val canDeleteStream = uiState.selectedTab == LibraryTab.DIRECT_STREAMS &&
-                            !HiResStreamCatalog.isCuratedStation(track.id)
-                        TrackRowItem(
-                            track = track,
-                            isCurrent = playbackState.currentTrack?.id == track.id,
-                            isPlaying = playbackState.isPlaying,
-                            isFavorite = track.id in favoriteIds || track.isFavorite,
-                            onClick = { onPlayTrackList(displayedTracks, index) },
-                            onToggleFavorite = { onToggleFavorite(track) },
-                            onPlayNext = { onPlayNext(track) },
-                            onAddToQueue = { onAddToQueue(track) },
-                            onAddToPlaylist = { playlistDialogTrack = track },
-                            onStartRadio = { onStartRadio(track) },
-                            onDeleteDirectStream = if (canDeleteStream) {
-                                { onDeleteDirectStream(track.id) }
-                            } else {
-                                null
+                        items(LibraryTab.entries, key = { it.name }, contentType = { "library_tab" }) { tab ->
+                            val selected = uiState.selectedTab == tab
+                            LiquidGlassFilterChip(
+                                selected = selected,
+                                onClick = { onSelectTab(tab) },
+                                modifier = Modifier.testTag("library_tab_${tab.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
                             }
-                        )
+                        }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-            }
+            )
         }
-    }
+    )
 
     playlistDialogTrack?.let { track ->
         AddToPlaylistDialog(
@@ -562,7 +551,6 @@ private fun EmptyLibraryState(
     onRequestPermission: () -> Unit,
     onImportFile: () -> Unit
 ) {
-    val view = LocalView.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -577,49 +565,33 @@ private fun EmptyLibraryState(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    .background(Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.LibraryMusic,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = Color.White,
                     modifier = Modifier.size(36.dp)
                 )
             }
             Text(
                 text = stringResource(R.string.label_empty_library_title),
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = Color.White
             )
             Text(
                 text = stringResource(R.string.label_empty_library_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!hasPermission) {
-                    Button(
-                        onClick = {
-                            MixaHaptics.confirm(view)
-                            onRequestPermission()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) {
-                        Text("Allow Audio Access")
-                    }
+            if (!hasPermission) {
+                LiquidGlassPrimaryButton(onClick = onRequestPermission) {
+                    Text("Allow Audio Access", fontWeight = FontWeight.SemiBold)
                 }
-                FilledTonalButton(
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        onImportFile()
-                    },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    )
-                ) {
-                    Text("Pick Audio File")
+            } else {
+                LiquidGlassSecondaryButton(onClick = onImportFile) {
+                    Text("Import Audio File", fontWeight = FontWeight.Medium)
                 }
             }
         }

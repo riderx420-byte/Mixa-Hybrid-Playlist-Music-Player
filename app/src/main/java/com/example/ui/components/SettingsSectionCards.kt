@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
@@ -29,11 +34,14 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,11 +54,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.UserAudioSettings
@@ -58,6 +71,8 @@ import com.example.domain.model.PlayerBackdropStyle
 import com.example.domain.model.ThemeAccent
 import com.example.domain.model.ThemeCornerStyle
 import com.example.domain.model.ThemeMode
+import com.example.experimental.MixaBuildChannel
+import com.example.experimental.MixaLabRegistry
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.hapticClickable
@@ -70,11 +85,14 @@ fun AppCustomizationSettingsCard(
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectCornerStyle: (ThemeCornerStyle) -> Unit,
     onSelectBackdropStyle: (PlayerBackdropStyle) -> Unit,
+    onToggleGlassmorphism: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalSonoraTokens.current
+    val view = LocalView.current
     val primary = MaterialTheme.colorScheme.primary
     var expanded by remember { mutableStateOf(false) }
+    var headerDragY by remember { mutableFloatStateOf(0f) }
 
     Surface(
         shape = RoundedCornerShape(tokens.cardCornerRadius),
@@ -89,6 +107,23 @@ fun AppCustomizationSettingsCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(tokens.chipCornerRadius))
+                    .pointerInput(expanded) {
+                        detectVerticalDragGestures(
+                            onDragStart = { headerDragY = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                headerDragY += dragAmount
+                                if (headerDragY > 36f && !expanded) {
+                                    expanded = true
+                                    headerDragY = 0f
+                                } else if (headerDragY < -36f && expanded) {
+                                    expanded = false
+                                    headerDragY = 0f
+                                }
+                            },
+                            onDragEnd = { headerDragY = 0f },
+                            onDragCancel = { headerDragY = 0f }
+                        )
+                    }
                     .hapticClickable(kind = MixaHapticKind.TAP) { expanded = !expanded }
                     .testTag("settings_customization_header"),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,7 +146,7 @@ fun AppCustomizationSettingsCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${userSettings.themeMode.label} • ${if (userSettings.useDynamicColor) "Material You" else userSettings.themeAccent.label}",
+                            text = "${userSettings.themeMode.label} • ${if (userSettings.glassmorphismEnabled) "Glassmorphism" else "Simple Palette"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -122,6 +157,46 @@ fun AppCustomizationSettingsCard(
                     contentDescription = if (expanded) "Collapse customization" else "Expand customization",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // Quick-access Glassmorphism vs Simple Palette switch always visible
+            Surface(
+                shape = RoundedCornerShape(tokens.chipCornerRadius),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = if (userSettings.glassmorphismEnabled) "Glassmorphism Mode" else "Simple Palette Mode",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (userSettings.glassmorphismEnabled) {
+                                "Turn off for a clean flat simple palette"
+                            } else {
+                                "Flat solid surfaces active — turn on for glass"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = userSettings.glassmorphismEnabled,
+                        onCheckedChange = { enabled ->
+                            com.example.ui.theme.MixaHaptics.toggle(view, enabled)
+                            onToggleGlassmorphism(enabled)
+                        },
+                        modifier = Modifier.testTag("settings_glassmorphism_switch")
+                    )
+                }
             }
 
             ThemePreviewCard(settings = userSettings)
@@ -137,8 +212,171 @@ fun AppCustomizationSettingsCard(
                     onSelectAccent = onSelectThemeAccent,
                     onToggleDynamicColor = onToggleDynamicColor,
                     onSelectCornerStyle = onSelectCornerStyle,
-                    onSelectBackdropStyle = onSelectBackdropStyle
+                    onSelectBackdropStyle = onSelectBackdropStyle,
+                    onToggleGlassmorphism = onToggleGlassmorphism
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun ExperimentalLabSettingsCard(
+    modifier: Modifier = Modifier
+) {
+    if (!MixaBuildChannel.isExperimental) return
+    val tokens = LocalSonoraTokens.current
+    val context = LocalContext.current
+    val primary = MaterialTheme.colorScheme.primary
+    val enabledMap by MixaLabRegistry.enabledMap.collectAsStateWithLifecycle()
+    val experiments = MixaLabRegistry.experiments
+
+    Surface(
+        shape = RoundedCornerShape(tokens.cardCornerRadius),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("settings_experimental_lab_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Science,
+                        contentDescription = null,
+                        tint = WaveformTealPlayed
+                    )
+                    Column {
+                        Text(
+                            text = "Mixa Lab",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Side-by-side experimental build",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                PipelineTagPill(text = "SANDBOX", accent = WaveformTealPlayed)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(tokens.chipCornerRadius),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "ISOLATED PACKAGE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = WaveformTealPlayed
+                    )
+                    Text(
+                        text = MixaBuildChannel.packageId,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Runs alongside original Mixa with separate playlists, settings, and extensions. Validated features migrate cleanly into core Mixa.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (experiments.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(tokens.chipCornerRadius),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Lab Baseline Ready",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Synced with Mixa v2.5. New experimental feature toggles will appear here as we build them.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                experiments.forEach { spec ->
+                    val checked = enabledMap[spec.id] ?: spec.defaultEnabled
+                    Surface(
+                        shape = RoundedCornerShape(tokens.chipCornerRadius),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = spec.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    PipelineTagPill(text = spec.status.label, accent = primary)
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = spec.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = { enabled ->
+                                    MixaLabRegistry.setEnabled(context, spec.id, enabled)
+                                },
+                                modifier = Modifier.testTag("lab_experiment_toggle_${spec.id}")
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -152,6 +390,7 @@ fun AboutAppSettingsCard(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
+    val isExperimental = MixaBuildChannel.isExperimental
 
     Surface(
         shape = RoundedCornerShape(tokens.cardCornerRadius),
@@ -177,22 +416,30 @@ fun AboutAppSettingsCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "About Mixa",
+                        text = if (isExperimental) "About Mixa Lab" else "About Mixa",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = primary.copy(alpha = 0.16f)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = primary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    if (isExperimental) {
+                        PipelineTagPill(text = "LAB", accent = WaveformTealPlayed)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = primary.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -236,13 +483,17 @@ fun AboutAppSettingsCard(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Mixa",
+                                text = if (isExperimental) "Mixa Lab" else "Mixa",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
-                                text = "Unified Hi-Res Streaming & Hybrid Audio Engine",
+                                text = if (isExperimental) {
+                                    "Experimental Sandbox • Side-by-Side Build"
+                                } else {
+                                    "Unified Hi-Res Streaming & Hybrid Audio Engine"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.80f)
                             )
@@ -253,6 +504,58 @@ fun AboutAppSettingsCard(
                             }
                         }
                     }
+                }
+            }
+
+            // What's New / Recent Additions
+            Surface(
+                shape = RoundedCornerShape(tokens.chipCornerRadius),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_whats_new_section")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "WHAT'S NEW IN v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = primary
+                        )
+                        PipelineTagPill(text = "Latest", accent = primary)
+                    }
+                    PipelineDetailRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        tint = Color.White,
+                        title = "Optical Lens Distortion & Focused RGB Glass",
+                        description = "Real-time AGSL convex meniscus lens refraction bends app content scrolling behind floating glass buttons & docks, with prominent 3-channel RGB chromatic aberration exclusively on selected or touched controls and zero moving lights on resting buttons."
+                    )
+                    PipelineDetailRow(
+                        icon = Icons.Rounded.GraphicEq,
+                        tint = Color.White,
+                        title = "Subtle Music-Reactive Background Lights",
+                        description = "Zero-permission bit-perfect ExoPlayer PCM audio tap analyzes real-time bass, treble, and beat transients so subtle studio lights in the black background, Radio mesh, and Now Playing backdrop gently breathe with playing music."
+                    )
+                    PipelineDetailRow(
+                        icon = Icons.Rounded.Bolt,
+                        tint = Color.White,
+                        title = "High-Resolution Album Art Engine",
+                        description = "Upgrades YouTube Music, Apple, Deezer, Qobuz, Tidal & extension art to 1000–1280px with 404 fallback, extracts embedded FLAC/MP3 covers, fetches 1200px HD art, and decodes 32-bit ARGB_8888 up to 1440px."
+                    )
+                    PipelineDetailRow(
+                        icon = Icons.Rounded.Radio,
+                        tint = Color.White,
+                        title = "Minimalist Library, Collapsible Radio & Mornye 5.5",
+                        description = "Streamlined Library header, pill-free inline technical specs, collapsible Cover Flow Radio with persistent bottom dock, and isolated Mornye 5.5.0 QuickJS sandbox."
+                    )
                 }
             }
 
@@ -338,16 +641,19 @@ private fun PipelineTagPill(
     text: String,
     accent: Color
 ) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = accent.copy(alpha = 0.18f)
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.72f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.22f), shape)
+            .padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = accent,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            color = Color.White.copy(alpha = 0.90f)
         )
     }
 }

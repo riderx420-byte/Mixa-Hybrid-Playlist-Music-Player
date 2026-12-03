@@ -32,10 +32,27 @@ class IsrcCrossMatchRouter(
         val expiresAtMs: Long
     )
 
+    private data class CachedSearch(
+        val tracks: List<Track>,
+        val expiresAtMs: Long
+    )
+
     private val resolutionCache = ConcurrentHashMap<String, CachedResolution>()
+    private val searchCache = ConcurrentHashMap<String, CachedSearch>()
 
     fun clearCache() {
         resolutionCache.clear()
+        searchCache.clear()
+    }
+
+    fun clearExtensionCache(extensionId: String) {
+        runtime.evictExtension(extensionId)
+        val searchPrefix = "$extensionId|"
+        searchCache.keys.removeIf { it.startsWith(searchPrefix) }
+        val resPrefix = "$extensionId::"
+        resolutionCache.entries.removeIf { (k, v) ->
+            k.startsWith(resPrefix) || v.audio.resolvedByExtensionId == extensionId
+        }
     }
 
     suspend fun searchCatalog(
@@ -47,29 +64,110 @@ class IsrcCrossMatchRouter(
             val ext = packageManager.getInstalledExtension(extensionId)
                 ?: throw IllegalStateException("Extension '$extensionId' is not installed")
             require(ext.isEnabled) { "${ext.name} is currently disabled" }
-            val script = packageManager.readEntryScript(ext)
-            val hookCandidates = when (filter) {
-                SearchFilter.ALBUMS -> listOf("searchAlbums", "customSearch", "searchAll", "searchTracks", "search", "queryTracks")
-                SearchFilter.ARTISTS -> listOf("searchArtists", "customSearch", "searchAll", "searchTracks", "search", "queryTracks")
-                else -> listOf("searchTracks", "customSearch", "searchAll", "search", "queryTracks")
+
+            val cacheKey = "$extensionId|${query.trim().lowercase()}|${filter.name}"
+            val cachedSearch = searchCache[cacheKey]
+            val now = System.currentTimeMillis()
+            if (cachedSearch != null && now < cachedSearch.expiresAtMs) {
+                return@runCatching cachedSearch.tracks
             }
-            val args = JSONArray().apply {
+
+            val script = packageManager.readEntryScript(ext)
+
+            val filterType = when (filter) {
+                SearchFilter.ALBUMS -> "album"
+                SearchFilter.ARTISTS -> "artist"
+                else -> "track"
+            }
+            val standardArgs = JSONArray().apply {
                 put(query)
                 put(25)
                 put(0)
             }.toString()
-            val raw = runtime.invokeHook(
-                extension = ext,
-                scriptSource = script,
-                hookNames = hookCandidates,
-                argsJsonArray = args
-            )
-            if (raw == "__SONORA_HOOK_MISSING__") {
+            val customSearchArgs = JSONArray().apply {
+                put(query)
+                put(
+                    JSONObject().apply {
+                        put("limit", 25)
+                        put("offset", 0)
+                        put("type", filterType)
+                        put("filter", filterType)
+                    }
+                )
+            }.toString()
+            val searchAllArgs = JSONArray().apply {
+                put(query)
+                put(25)
+                put(10)
+                put(10)
+            }.toString()
+
+            val attempts: List<Pair<List<String>, String>> = when (filter) {
+                SearchFilter.ALBUMS -> listOf(
+                    listOf("searchAlbums") to standardArgs,
+                    listOf("customSearch") to customSearchArgs,
+                    listOf("searchAll") to searchAllArgs,
+                    listOf("searchTracks", "search", "queryTracks") to standardArgs
+                )
+                SearchFilter.ARTISTS -> listOf(
+                    listOf("searchArtists") to standardArgs,
+                    listOf("customSearch") to customSearchArgs,
+                    listOf("searchAll") to searchAllArgs,
+                    listOf("searchTracks", "search", "queryTracks") to standardArgs
+                )
+                else -> listOf(
+                    listOf("searchTracks") to standardArgs,
+                    listOf("customSearch") to customSearchArgs,
+                    listOf("searchAll") to searchAllArgs,
+                    listOf("search", "queryTracks") to standardArgs
+                )
+            }
+
+            var anyHookFound = false
+            var lastError: Throwable? = null
+            for ((hooks, argsJson) in attempts) {
+                val raw = try {
+                    runtime.invokeHook(
+                        extension = ext,
+                        scriptSource = script,
+                        hookNames = hooks,
+                        argsJsonArray = argsJson
+                    )
+                } catch (t: Throwable) {
+                    lastError = t
+                    continue
+                }
+                if (raw == "__SONORA_HOOK_MISSING__") continue
+                anyHookFound = true
+                val tracks = ExtensionManifestParser.parseTracksFromJsResult(raw, ext)
+                if (tracks.isNotEmpty()) {
+                    packageManager.recordExtensionError(ext.id, null)
+                    if (searchCache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+                        val expiredNow = System.currentTimeMillis()
+                        searchCache.entries.removeIf { it.value.expiresAtMs <= expiredNow }
+                        if (searchCache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+                            searchCache.keys.firstOrNull()?.let { searchCache.remove(it) }
+                        }
+                    }
+                    searchCache[cacheKey] = CachedSearch(
+                        tracks = tracks,
+                        expiresAtMs = System.currentTimeMillis() + SEARCH_CACHE_TTL_MS
+                    )
+                    return@runCatching tracks
+                }
+            }
+
+            if (!anyHookFound) {
+                if (lastError != null) {
+                    throw lastError
+                }
                 packageManager.recordExtensionError(ext.id, "Extension does not implement searchTracks/customSearch()")
                 emptyList()
+            } else if (lastError != null) {
+                throw lastError
             } else {
                 packageManager.recordExtensionError(ext.id, null)
-                ExtensionManifestParser.parseTracksFromJsResult(raw, ext)
+                emptyList()
             }
         }.onFailure { err ->
             runCatching { packageManager.recordExtensionError(extensionId, err.message) }
@@ -155,6 +253,33 @@ class IsrcCrossMatchRouter(
                 initialIsrc = track.isrc,
                 title = track.title,
                 artist = track.artist
+            )
+        }
+    }
+
+    /**
+     * Silently pre-resolves an extension track into [resolutionCache] ahead of playback so
+     * manual skips and track transitions hit the warm cache immediately.
+     */
+    suspend fun preResolveTrack(track: Track) = withContext(Dispatchers.IO) {
+        runCatching {
+            val extId = track.extensionId?.takeIf { it.isNotBlank() } ?: return@runCatching
+            val pTrackId = track.providerTrackId ?: track.id
+            val cacheKey = "$extId::$pTrackId::${track.isrc.orEmpty()}"
+            val existing = resolutionCache[cacheKey]
+            if (existing != null && System.currentTimeMillis() < existing.expiresAtMs) {
+                return@runCatching
+            }
+            val resolved = resolvePlaybackInternal(
+                originExtensionId = extId,
+                providerTrackId = pTrackId,
+                initialIsrc = track.isrc,
+                title = track.title,
+                artist = track.artist
+            )
+            resolutionCache[cacheKey] = CachedResolution(
+                audio = resolved,
+                expiresAtMs = System.currentTimeMillis() + CACHE_TTL_MS
             )
         }
     }
@@ -393,7 +518,9 @@ class IsrcCrossMatchRouter(
     }
 
     companion object {
-        private const val CACHE_TTL_MS = 4 * 60_000L
+        private const val CACHE_TTL_MS = 5 * 60_000L
+        private const val SEARCH_CACHE_TTL_MS = 2 * 60_000L
+        private const val MAX_SEARCH_CACHE_ENTRIES = 64
 
         fun pickBestMetadataMatch(
             candidates: List<Track>,

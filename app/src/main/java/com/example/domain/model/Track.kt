@@ -2,11 +2,13 @@ package com.example.domain.model
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.Locale
 
 enum class TrackSource {
     LOCAL,
@@ -36,6 +38,7 @@ enum class PreferredStreamQuality(val label: String, val subtitle: String) {
     DATA_SAVER("Efficiency", "Prefer lower bandwidth streams")
 }
 
+@Immutable
 @Serializable
 data class StreamVariant(
     val id: String,
@@ -70,7 +73,7 @@ fun formatSampleRateKhz(sampleRateHz: Int): String {
     return if (sampleRateHz % 1000 == 0) {
         "${sampleRateHz / 1000} kHz"
     } else {
-        String.format("%.1f kHz", khz)
+        String.format(Locale.US, "%.1f kHz", khz)
     }
 }
 
@@ -79,6 +82,7 @@ private val variantJson = Json {
     encodeDefaults = true
 }
 
+@Immutable
 data class Track(
     val id: String,
     val source: TrackSource,
@@ -138,21 +142,77 @@ data class Track(
             val sr = activeVariant?.sampleRateHz ?: sampleRateHz
             val bd = activeVariant?.bitDepth ?: bitDepth
             return when {
-                source == TrackSource.YOUTUBE -> "YT • $codec"
+                source == TrackSource.YOUTUBE -> "YT-$codec"
                 source == TrackSource.EXTENSION -> {
                     val prefix = (sourceLabel ?: extensionId ?: "EXT").uppercase()
                     when {
-                        bd != null && sr != null -> "$prefix • $codec ${bd}B/${formatSampleRateKhz(sr)}"
-                        sr != null && sr > 48_000 -> "$prefix • $codec ${formatSampleRateKhz(sr)}"
+                        bd != null && sr != null -> "$prefix-$codec ${bd}B/${formatSampleRateKhz(sr)}"
+                        sr != null && sr > 48_000 -> "$prefix-$codec ${formatSampleRateKhz(sr)}"
                         isMetadataOnly && !resolvedByExtensionId.isNullOrBlank() ->
                             "$prefix → ${resolvedByExtensionId.uppercase()}"
-                        else -> "$prefix • $codec"
+                        else -> "$prefix-$codec"
                     }
                 }
-                bd != null && sr != null -> "$codec • ${bd}B/${formatSampleRateKhz(sr)}"
-                sr != null && sr > 48_000 -> "$codec • ${formatSampleRateKhz(sr)}"
+                bd != null && sr != null -> "$codec ${bd}B/${formatSampleRateKhz(sr)}"
+                sr != null && sr > 48_000 -> "$codec ${formatSampleRateKhz(sr)}"
                 else -> codec
             }
+        }
+
+    /**
+     * Inline monochrome technical spec summary embedded directly inside track tiles
+     * (replaces colored pills with structured codec, sample rate, bit-depth, and bandwidth info,
+     * e.g. "YT-Opus · 160 kbps · 48 kHz" or "Hi-Res FLAC · 24-bit/96 kHz · 2840 kbps · Live").
+     */
+    val compactTechnicalLine: String
+        get() {
+            val rawCodec = (activeVariant?.codecLabel ?: audioFormatLabel).trim()
+            val formattedCodec = when {
+                rawCodec.equals("OPUS", ignoreCase = true) -> "Opus"
+                rawCodec.isBlank() -> "Audio"
+                else -> rawCodec.uppercase(Locale.US)
+            }
+            val sr = activeVariant?.sampleRateHz ?: sampleRateHz
+            val bd = activeVariant?.bitDepth ?: bitDepth
+            val kbps = activeVariant?.bitrateKbps ?: bitrateKbps
+
+            val parts = mutableListOf<String>()
+            when (source) {
+                TrackSource.YOUTUBE -> parts.add("YT-$formattedCodec")
+                TrackSource.EXTENSION -> {
+                    val prefix = (sourceLabel ?: extensionId ?: "EXT").uppercase(Locale.US)
+                    if (isMetadataOnly && !resolvedByExtensionId.isNullOrBlank()) {
+                        parts.add("$prefix→${resolvedByExtensionId.uppercase(Locale.US)}")
+                    } else {
+                        parts.add("$prefix-$formattedCodec")
+                    }
+                }
+                TrackSource.DIRECT_STREAM -> {
+                    parts.add(if (isHiRes) "Hi-Res $formattedCodec" else formattedCodec)
+                }
+                TrackSource.LOCAL -> {
+                    parts.add(if (isHiRes) "Hi-Res $formattedCodec" else formattedCodec)
+                }
+            }
+
+            when {
+                bd != null && bd > 0 && sr != null && sr > 0 ->
+                    parts.add("${bd}-bit/${formatSampleRateKhz(sr)}")
+                sr != null && sr > 0 ->
+                    parts.add(formatSampleRateKhz(sr))
+                source == TrackSource.YOUTUBE && formattedCodec == "Opus" ->
+                    parts.add("48 kHz")
+            }
+
+            if (kbps != null && kbps > 0) {
+                parts.add("$kbps kbps")
+            }
+
+            if (isLiveStream) {
+                parts.add("Live")
+            }
+
+            return parts.joinToString(" · ")
         }
 
     val playbackUriString: String
@@ -162,16 +222,13 @@ data class Track(
             TrackSource.DIRECT_STREAM -> activeVariant?.url ?: contentUri.orEmpty()
             TrackSource.EXTENSION -> {
                 val active = activeVariant
-                when {
-                    active != null &&
-                        active.decryptionSpec == null &&
-                        (active.url.startsWith("http://") || active.url.startsWith("https://")) ->
-                        active.url
-                    !contentUri.isNullOrBlank() &&
-                        contentUri.startsWith(EXTENSION_VIRTUAL_SCHEME) &&
-                        active == null ->
-                        contentUri
-                    else -> buildExtensionVirtualUri(
+                if (!contentUri.isNullOrBlank() &&
+                    contentUri.startsWith(EXTENSION_VIRTUAL_SCHEME) &&
+                    active == null
+                ) {
+                    contentUri
+                } else {
+                    buildExtensionVirtualUri(
                         extensionId = extensionId.orEmpty(),
                         providerTrackId = providerTrackId ?: id,
                         isrc = isrc,
@@ -183,7 +240,7 @@ data class Track(
             }
         }
 
-    fun toMediaItem(overrideUrl: String? = null): MediaItem {
+    fun toMediaItem(overrideUrl: String? = null, overrideMimeType: String? = null): MediaItem {
         val serializedVariants = if (variants.isNotEmpty()) {
             runCatching { variantJson.encodeToString(variants) }.getOrNull()
         } else {
@@ -227,6 +284,11 @@ data class Track(
         return MediaItem.Builder()
             .setMediaId(id)
             .setUri(effectiveUri)
+            .apply {
+                if (!overrideMimeType.isNullOrBlank()) {
+                    setMimeType(overrideMimeType)
+                }
+            }
             .setMediaMetadata(metadata)
             .build()
     }

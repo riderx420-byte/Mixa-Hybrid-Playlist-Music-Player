@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -24,23 +27,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,11 +47,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -65,19 +64,29 @@ import androidx.navigation.toRoute
 import com.example.R
 import com.example.ui.components.AddHiResStreamSheet
 import com.example.ui.components.ExtensionManagerSheet
-import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.MixaSplashOverlay
 import com.example.ui.components.YouTubeAccountSheet
+import com.example.ui.components.glass.LiquidGlassBackdropHost
+import com.example.ui.components.glass.LiquidGlassMusicAmbientBackground
+import com.example.ui.components.glass.ProvideLiquidGlassMotionLight
+import com.example.ui.components.nitro.NitroFloatingNavRail
+import com.example.ui.components.nitro.NitroFloatingTabBar
+import com.example.ui.components.nitro.NitroTabItem
+import com.example.ui.components.radio.GlassmorphicNowPlayingDock
+import com.example.ui.components.radio.RadioDockContext
+import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHaptics
 import com.example.ui.navigation.EqualizerRoute
 import com.example.ui.navigation.ExploreRoute
 import com.example.ui.navigation.LibraryRoute
+import com.example.ui.navigation.MainRoute
 import com.example.ui.navigation.PlaylistDetailRoute
 import com.example.ui.navigation.PlaylistsRoute
 import com.example.ui.navigation.RadioRoute
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.MainScreen
 import com.example.ui.screens.NowPlayingSheet
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.PlaylistsScreen
@@ -98,6 +107,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
+    val mainHubState by viewModel.mainHubUiState.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryUiState.collectAsStateWithLifecycle()
     val exploreState by viewModel.exploreUiState.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -112,6 +122,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     val extensionRegistries by viewModel.extensionRegistries.collectAsStateWithLifecycle()
     val installedExtensions by viewModel.installedExtensions.collectAsStateWithLifecycle()
     val extensionUiState by viewModel.extensionUiState.collectAsStateWithLifecycle()
+    val playlistPickerState by viewModel.playlistPickerUiState.collectAsStateWithLifecycle()
 
     val view = LocalView.current
     var showSplash by rememberSaveable { mutableStateOf(true) }
@@ -120,9 +131,18 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     var showAccountSheet by remember { mutableStateOf(false) }
     var showAddHiResStreamSheet by remember { mutableStateOf(false) }
     var showExtensionManagerSheet by remember { mutableStateOf(false) }
+    var radioDockContext by remember { mutableStateOf<RadioDockContext?>(null) }
+    val isRadioRoute = currentDestination?.hasRoute<RadioRoute>() == true
 
     val topDestinations = remember {
         listOf(
+            TopLevelDestination(
+                route = MainRoute,
+                labelRes = R.string.nav_main,
+                selectedIcon = Icons.Rounded.Home,
+                unselectedIcon = Icons.Outlined.Home,
+                tag = "nav_main"
+            ),
             TopLevelDestination(
                 route = LibraryRoute,
                 labelRes = R.string.nav_library,
@@ -171,72 +191,35 @@ fun SonoraApp(viewModel: SonoraViewModel) {
         }
     }
 
+    val nitroTabs = topDestinations.map { dest ->
+        NitroTabItem(
+            id = dest.tag,
+            label = stringResource(dest.labelRes),
+            selectedIcon = dest.selectedIcon,
+            unselectedIcon = dest.unselectedIcon,
+            testTag = dest.tag
+        )
+    }
+    val selectedTabIndex = topDestinations.indexOfFirst { dest ->
+        when (dest.route) {
+            is MainRoute -> currentDestination?.hasRoute<MainRoute>() == true
+            is LibraryRoute -> currentDestination?.hasRoute<LibraryRoute>() == true
+            is ExploreRoute -> currentDestination?.hasRoute<ExploreRoute>() == true
+            is RadioRoute -> currentDestination?.hasRoute<RadioRoute>() == true
+            is PlaylistsRoute -> currentDestination?.hasRoute<PlaylistsRoute>() == true ||
+                currentDestination?.hasRoute<PlaylistDetailRoute>() == true
+            is EqualizerRoute -> currentDestination?.hasRoute<EqualizerRoute>() == true
+            else -> false
+        }
+    }.coerceAtLeast(0)
+
+    ProvideLiquidGlassMotionLight(isPlaying = playbackState.isPlaying) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (!useNavRail) {
-                    Column(
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                    ) {
-                        if (playbackState.currentTrack != null) {
-                            MiniPlayerBar(
-                                playbackState = playbackState,
-                                onExpand = { showNowPlaying = true },
-                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
-                                onSkipNext = { viewModel.playbackController.skipNext() },
-                                onSkipPrevious = { viewModel.playbackController.skipPrevious() },
-                                onOpenQueue = { showQueueSheet = true }
-                            )
-                        }
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp
-                        ) {
-                            topDestinations.forEach { dest ->
-                                val selected = when (dest.route) {
-                                    is LibraryRoute -> currentDestination?.hasRoute<LibraryRoute>() == true
-                                    is ExploreRoute -> currentDestination?.hasRoute<ExploreRoute>() == true
-                                    is RadioRoute -> currentDestination?.hasRoute<RadioRoute>() == true
-                                    is PlaylistsRoute -> currentDestination?.hasRoute<PlaylistsRoute>() == true ||
-                                        currentDestination?.hasRoute<PlaylistDetailRoute>() == true
-                                    is EqualizerRoute -> currentDestination?.hasRoute<EqualizerRoute>() == true
-                                    else -> false
-                                }
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        MixaHaptics.confirm(view)
-                                        navigateTopLevel(dest.route)
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(dest.labelRes),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                    ),
-                                    modifier = Modifier.testTag(dest.tag)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
         ) { innerPadding ->
             Row(
                 modifier = Modifier
@@ -245,55 +228,51 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                     .windowInsetsPadding(WindowInsets.statusBars)
             ) {
                 if (useNavRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                    NitroFloatingNavRail(
+                        items = nitroTabs,
+                        selectedIndex = selectedTabIndex,
+                        onSelectIndex = { idx -> navigateTopLevel(topDestinations[idx].route) },
                         modifier = Modifier
                             .fillMaxHeight()
                             .windowInsetsPadding(WindowInsets.navigationBars)
-                    ) {
-                        topDestinations.forEach { dest ->
-                            val selected = when (dest.route) {
-                                is LibraryRoute -> currentDestination?.hasRoute<LibraryRoute>() == true
-                                is ExploreRoute -> currentDestination?.hasRoute<ExploreRoute>() == true
-                                is RadioRoute -> currentDestination?.hasRoute<RadioRoute>() == true
-                                is PlaylistsRoute -> currentDestination?.hasRoute<PlaylistsRoute>() == true ||
-                                    currentDestination?.hasRoute<PlaylistDetailRoute>() == true
-                                is EqualizerRoute -> currentDestination?.hasRoute<EqualizerRoute>() == true
-                                else -> false
-                            }
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    MixaHaptics.confirm(view)
-                                    navigateTopLevel(dest.route)
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(dest.labelRes),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag(dest.tag)
-                            )
-                        }
-                    }
+                    )
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = LibraryRoute,
-                        enterTransition = { fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing)) },
-                        exitTransition = { fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing)) },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
+                LiquidGlassBackdropHost(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    backdropContent = {
+                        LiquidGlassMusicAmbientBackground(modifier = Modifier.fillMaxSize())
+                        NavHost(
+                            navController = navController,
+                            startDestination = MainRoute,
+                            enterTransition = { fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing)) },
+                            exitTransition = { fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing)) },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                        composable<MainRoute> {
+                            LaunchedEffect(Unit) {
+                                viewModel.ensureMainShelvesLoaded()
+                            }
+                            MainScreen(
+                                uiState = mainHubState,
+                                playbackState = playbackState,
+                                favoriteIds = favoriteIds,
+                                playlists = playlists,
+                                hasInstalledExtensions = installedExtensions.any { it.isEnabled },
+                                onRefreshAll = viewModel::loadMainPlatformShelves,
+                                onPlayTrackList = viewModel::playTrackList,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onPlayNext = viewModel::playNext,
+                                onAddToQueue = viewModel::addToQueue,
+                                onStartRadio = viewModel::startRadioFromTrack,
+                                onAddTrackToPlaylist = viewModel::addTrackToPlaylist,
+                                onCreatePlaylistAndAdd = { name, track ->
+                                    viewModel.createPlaylist(name, initialTracks = listOf(track))
+                                },
+                                onOpenExtensionManager = { showExtensionManagerSheet = true }
+                            )
+                        }
+
                         composable<LibraryRoute> {
                             LibraryScreen(
                                 uiState = libraryState,
@@ -322,6 +301,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                         }
 
                         composable<ExploreRoute> {
+                            LaunchedEffect(Unit) {
+                                viewModel.ensureExploreFeaturedLoaded()
+                            }
                             ExploreScreen(
                                 uiState = exploreState,
                                 searchHistory = searchHistory,
@@ -356,6 +338,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                 favoriteIds = favoriteIds,
                                 playlists = playlists,
                                 onPlayTrackList = viewModel::playTrackList,
+                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onPlayNext = viewModel::playNext,
                                 onAddToQueue = viewModel::addToQueue,
@@ -364,7 +347,8 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                     viewModel.createPlaylist(name, initialTracks = listOf(track))
                                 },
                                 onOpenAddHiResStream = { showAddHiResStreamSheet = true },
-                                onDeleteDirectStream = viewModel::deleteDirectStream
+                                onDeleteDirectStream = viewModel::deleteDirectStream,
+                                onUpdateRadioDockContext = { radioDockContext = it }
                             )
                         }
 
@@ -375,7 +359,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                     navController.navigate(PlaylistDetailRoute(id))
                                 },
                                 onPlayPlaylist = { tracks ->
-                                    viewModel.playTrackList(tracks, 0)
+                                    viewModel.playTrackList(tracks, 0, allowAutoRadio = false)
                                 },
                                 onCreatePlaylist = { name, desc ->
                                     viewModel.createPlaylist(name, desc)
@@ -394,9 +378,14 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                 libraryState.localTracks,
                                 libraryState.directStreamTracks,
                                 libraryState.cachedYoutubeTracks,
+                                libraryState.cachedExtensionTracks,
                                 libraryState.favoriteTracks
                             ) {
-                                (libraryState.localTracks + libraryState.directStreamTracks + libraryState.cachedYoutubeTracks + libraryState.favoriteTracks)
+                                (libraryState.localTracks +
+                                    libraryState.directStreamTracks +
+                                    libraryState.cachedYoutubeTracks +
+                                    libraryState.cachedExtensionTracks +
+                                    libraryState.favoriteTracks)
                                     .distinctBy { it.id }
                             }
                             PlaylistDetailScreen(
@@ -406,7 +395,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                 favoriteIds = favoriteIds,
                                 allPlaylists = playlists,
                                 onBack = { navController.popBackStack() },
-                                onPlayTracks = viewModel::playTrackList,
+                                onPlayTracks = { tracks, index ->
+                                    viewModel.playTrackList(tracks, index, allowAutoRadio = false)
+                                },
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onPlayNext = viewModel::playNext,
                                 onAddToQueue = viewModel::addToQueue,
@@ -426,7 +417,12 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                 },
                                 onRenamePlaylist = viewModel::renamePlaylist,
                                 onDeletePlaylist = viewModel::deletePlaylist,
-                                onAddTracksToQueue = viewModel::addTracksToQueue
+                                onAddTracksToQueue = viewModel::addTracksToQueue,
+                                pickerState = playlistPickerState,
+                                onSelectPickerPlatform = viewModel::selectPlaylistPickerPlatform,
+                                onPickerQueryChanged = viewModel::onPlaylistPickerQueryChanged,
+                                onSubmitPickerSearch = viewModel::submitPlaylistPickerSearch,
+                                onOpenExtensionManager = { showExtensionManagerSheet = true }
                             )
                         }
 
@@ -460,6 +456,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                 onToggleDynamicColor = viewModel::setUseDynamicColor,
                                 onSelectCornerStyle = viewModel::setCornerStyle,
                                 onSelectBackdropStyle = viewModel::setPlayerBackdropStyle,
+                                onToggleGlassmorphism = viewModel::setGlassmorphismEnabled,
                                 onOpenAccountSheet = { showAccountSheet = true },
                                 activeExtensionsSummary = extSummary,
                                 hasActiveExtensions = enabledNames.isNotEmpty(),
@@ -467,25 +464,80 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                             )
                         }
                     }
-
-                    if (useNavRail && playbackState.currentTrack != null) {
-                        Box(
+                    },
+                    overlayContent = {
+                        // Full-bleed NitroUI floating bottom chrome:
+                        // Both the Now Playing glass pill and the Nitro Floating Glass Tab Bar float
+                        // over scrolling app content with real backdrop refraction and safe bottom insets.
+                        val tokens = LocalSonoraTokens.current
+                        val scrimBase = if (tokens.glassmorphismEnabled && tokens.isDark) {
+                            Color.Black
+                        } else {
+                            MaterialTheme.colorScheme.background
+                        }
+                        Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.48f to scrimBase.copy(alpha = if (tokens.glassmorphismEnabled) 0.42f else 0.78f),
+                                        1.0f to scrimBase.copy(alpha = if (tokens.glassmorphismEnabled) 0.78f else 0.96f)
+                                    )
+                                )
                                 .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(bottom = 8.dp)
+                                .padding(
+                                    start = 12.dp,
+                                    end = 12.dp,
+                                    top = 10.dp,
+                                    bottom = if (useNavRail) 12.dp else 8.dp
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            MiniPlayerBar(
+                            GlassmorphicNowPlayingDock(
                                 playbackState = playbackState,
-                                onExpand = { showNowPlaying = true },
-                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
-                                onSkipNext = { viewModel.playbackController.skipNext() },
+                                playbackProgressFlow = viewModel.playbackProgress,
+                                favoriteIds = favoriteIds,
+                                isAmbientMeshBackdrop = isRadioRoute,
+                                radioContext = if (isRadioRoute) radioDockContext else null,
+                                onExpandNowPlaying = {
+                                    if (playbackState.currentTrack != null) {
+                                        showNowPlaying = true
+                                    }
+                                },
+                                onTogglePlayPause = {
+                                    if (playbackState.currentTrack != null) {
+                                        viewModel.playbackController.togglePlayPause()
+                                    } else if (libraryState.localTracks.isNotEmpty()) {
+                                        viewModel.playTrackList(libraryState.localTracks, 0)
+                                    } else if (libraryState.directStreamTracks.isNotEmpty()) {
+                                        viewModel.playTrackList(libraryState.directStreamTracks, 0)
+                                    } else {
+                                        navigateTopLevel(RadioRoute)
+                                    }
+                                },
                                 onSkipPrevious = { viewModel.playbackController.skipPrevious() },
-                                onOpenQueue = { showQueueSheet = true }
+                                onSkipNext = { viewModel.playbackController.skipNext() },
+                                onToggleFavoriteTrack = viewModel::toggleFavorite,
+                                onOpenQueue = { showQueueSheet = true },
+                                onOpenAddStream = { showAddHiResStreamSheet = true },
+                                onOpenEqualizer = { navigateTopLevel(EqualizerRoute) }
                             )
+
+                            if (!useNavRail) {
+                                NitroFloatingTabBar(
+                                    items = nitroTabs,
+                                    selectedIndex = selectedTabIndex,
+                                    onSelectIndex = { idx ->
+                                        navigateTopLevel(topDestinations[idx].route)
+                                    }
+                                )
+                            }
                         }
                     }
-                }
+                )
             }
         }
 
@@ -505,6 +557,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
         ) {
             NowPlayingSheet(
                 playbackState = playbackState,
+                playbackProgressFlow = viewModel.playbackProgress,
                 favoriteIds = favoriteIds,
                 playlists = playlists,
                 equalizerState = equalizerState,
@@ -605,7 +658,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
 
         MixaSplashOverlay(
             visible = showSplash,
+            isContentReady = libraryState.isInitialLibraryReady,
             onFinished = { showSplash = false }
         )
+    }
     }
 }

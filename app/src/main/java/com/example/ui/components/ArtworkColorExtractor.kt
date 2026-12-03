@@ -2,9 +2,11 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,10 +24,13 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Immutable
 data class ArtworkMeshColors(
     val primaryGlow: Color,
     val secondaryGlow: Color
 )
+
+private val artworkMeshColorCache = LruCache<String, ArtworkMeshColors>(64)
 
 /**
  * Extracts a rich dominant color and a warm/contrasting secondary highlight from sampled ARGB pixels.
@@ -131,13 +136,21 @@ fun rememberArtworkMeshColors(
     fallbackSecondary: Color
 ): ArtworkMeshColors {
     val context = LocalContext.current
+    val cachedInitial = remember(artworkUri) {
+        artworkUri?.takeIf { it.isNotBlank() }?.let { artworkMeshColorCache.get(it) }
+    }
     var rawColors by remember(fallbackPrimary, fallbackSecondary) {
-        mutableStateOf(ArtworkMeshColors(fallbackPrimary, fallbackSecondary))
+        mutableStateOf(cachedInitial ?: ArtworkMeshColors(fallbackPrimary, fallbackSecondary))
     }
 
     LaunchedEffect(artworkUri, fallbackPrimary, fallbackSecondary) {
         if (artworkUri.isNullOrBlank()) {
             rawColors = ArtworkMeshColors(fallbackPrimary, fallbackSecondary)
+            return@LaunchedEffect
+        }
+        val cached = artworkMeshColorCache.get(artworkUri)
+        if (cached != null) {
+            rawColors = cached
             return@LaunchedEffect
         }
         val extracted = withContext(Dispatchers.IO) {
@@ -164,6 +177,7 @@ fun rememberArtworkMeshColors(
                 ArtworkMeshColors(fallbackPrimary, fallbackSecondary)
             }
         }
+        artworkMeshColorCache.put(artworkUri, extracted)
         rawColors = extracted
     }
 

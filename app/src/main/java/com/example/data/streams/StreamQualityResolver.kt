@@ -72,7 +72,7 @@ object StreamQualityResolver {
             ?: return track
 
         return track.copy(
-            contentUri = chosen.url,
+            contentUri = if (track.source == TrackSource.DIRECT_STREAM) chosen.url else track.contentUri,
             audioFormatLabel = chosen.codecLabel,
             bitrateKbps = chosen.bitrateKbps ?: track.bitrateKbps,
             sampleRateHz = chosen.sampleRateHz ?: track.sampleRateHz,

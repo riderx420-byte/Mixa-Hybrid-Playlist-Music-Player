@@ -45,15 +45,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.PlaybackProgress
 import com.example.domain.model.PlaybackState
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
 import com.example.ui.theme.hapticClickable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun MiniPlayerBar(
     playbackState: PlaybackState,
+    playbackProgressFlow: StateFlow<PlaybackProgress> = remember { MutableStateFlow(PlaybackProgress()) },
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -66,11 +71,6 @@ fun MiniPlayerBar(
     val view = LocalView.current
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
-    val progress = if (playbackState.durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
 
     var dragDeltaX by remember { mutableFloatStateOf(0f) }
     var dragTriggered by remember { mutableStateOf(false) }
@@ -117,25 +117,13 @@ fun MiniPlayerBar(
         shadowElevation = 8.dp
     ) {
         Column {
-            if (track.isLiveStream) {
-                LinearProgressIndicator(
-                    progress = { 1f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = if (track.isHiRes) HiResGoldAccent else WaveformTealPlayed,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                )
-            } else {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                )
-            }
+            MiniPlayerProgressLine(
+                isLiveStream = track.isLiveStream,
+                isHiRes = track.isHiRes,
+                fallbackDurationMs = playbackState.durationMs,
+                playbackProgressFlow = playbackProgressFlow,
+                primaryColor = primary
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -273,5 +261,41 @@ fun MiniPlayerBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MiniPlayerProgressLine(
+    isLiveStream: Boolean,
+    isHiRes: Boolean,
+    fallbackDurationMs: Long,
+    playbackProgressFlow: StateFlow<PlaybackProgress>,
+    primaryColor: Color
+) {
+    if (isLiveStream) {
+        LinearProgressIndicator(
+            progress = { 1f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp),
+            color = if (isHiRes) HiResGoldAccent else WaveformTealPlayed,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        )
+    } else {
+        val progressState by playbackProgressFlow.collectAsStateWithLifecycle()
+        val duration = progressState.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+        val progress = if (duration > 0L) {
+            (progressState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp),
+            color = primaryColor,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        )
     }
 }

@@ -40,7 +40,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
-            val effectiveDark = when (userSettings.themeMode) {
+            val semanticDark = if (!userSettings.useDynamicColor) {
+                userSettings.themeAccent.semanticPalette?.isDark
+            } else {
+                null
+            }
+            val effectiveDark = semanticDark ?: when (userSettings.themeMode) {
                 ThemeMode.DARK, ThemeMode.AMOLED -> true
                 ThemeMode.LIGHT, ThemeMode.PURE_WHITE -> false
                 ThemeMode.SYSTEM -> systemDark
@@ -72,7 +77,8 @@ class MainActivity : ComponentActivity() {
                 themeAccent = userSettings.themeAccent,
                 dynamicColor = userSettings.useDynamicColor,
                 cornerStyle = userSettings.cornerStyle,
-                playerBackdropStyle = userSettings.playerBackdropStyle
+                playerBackdropStyle = userSettings.playerBackdropStyle,
+                glassmorphismEnabled = userSettings.glassmorphismEnabled
             ) {
                 SonoraApp(viewModel = viewModel)
             }

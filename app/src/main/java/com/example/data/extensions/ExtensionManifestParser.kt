@@ -1,5 +1,6 @@
 package com.example.data.extensions
 
+import com.example.data.artwork.ArtworkUrlUpgrader
 import com.example.domain.model.AudioQualityTier
 import com.example.domain.model.BlowfishChunkSpec
 import com.example.domain.model.ExtensionCapability
@@ -94,10 +95,34 @@ object ExtensionManifestParser {
         val obj = JSONObject(rawJson)
         val rawId = obj.optString("id").ifBlank { fallbackId.orEmpty() }
         val id = sanitizeExtensionId(rawId.ifBlank { "ext_${System.currentTimeMillis()}" })
-        val name = obj.optString("name").ifBlank { id }
+        val name = obj.optString("displayName")
+            .ifBlank { obj.optString("display_name") }
+            .ifBlank { obj.optString("name") }
+            .ifBlank { id }
         val caps = parseCapabilities(obj.optJSONArray("capabilities")).toMutableSet()
+
+        // Parse Mornye `type` field which can be either a string or an array like ["metadata_provider", "download_provider"]
+        val declaredTypes = buildSet {
+            val typeArr = obj.optJSONArray("type") ?: obj.optJSONArray("types")
+            if (typeArr != null) {
+                for (i in 0 until typeArr.length()) {
+                    val t = typeArr.optString(i).trim().lowercase()
+                    if (t.isNotBlank()) add(t)
+                }
+            } else {
+                val tStr = obj.optString("type").trim().lowercase()
+                if (tStr.isNotBlank() && !tStr.startsWith("[")) add(tStr)
+            }
+        }
+        val declaresDownload = declaredTypes.any { it.contains("download") || it.contains("stream") }
+        val declaresMetadata = declaredTypes.any { it.contains("metadata") }
+        val declaresLyrics = declaredTypes.any { it.contains("lyrics") }
+        if (declaresMetadata || declaresDownload) caps += ExtensionCapability.SEARCH
+        if (declaresDownload) caps += ExtensionCapability.STREAM
+        if (declaresLyrics) caps += ExtensionCapability.LYRICS
+
         val metadataOnly = obj.optBoolean("isMetadataOnly", obj.optBoolean("metadata_only", false)) ||
-            obj.optString("type").equals("metadata", ignoreCase = true) ||
+            (declaresMetadata && !declaresDownload) ||
             ExtensionCapability.METADATA_ONLY in caps
         if (metadataOnly) {
             caps += ExtensionCapability.METADATA_ONLY
@@ -108,15 +133,23 @@ object ExtensionManifestParser {
         }
 
         val permObj = obj.optJSONObject("permissions")
-        val allowedHosts = (parseStringSet(
-            obj.optJSONArray("allowedHosts")
-                ?: obj.optJSONArray("allowed_hosts")
-                ?: obj.optJSONArray("domains")
-                ?: obj.optJSONArray("hosts")
-                ?: permObj?.optJSONArray("network")
-                ?: permObj?.optJSONArray("domains")
-                ?: permObj?.optJSONArray("hosts")
-        ) + parseStringSet(obj.optJSONArray("network"))).toSet()
+        val permNetworkObj = permObj?.optJSONObject("network")
+        val allowedHosts = (
+            parseStringSet(obj.optJSONArray("allowedHosts")) +
+                parseStringSet(obj.optJSONArray("allowed_hosts")) +
+                parseStringSet(obj.optJSONArray("domains")) +
+                parseStringSet(obj.optJSONArray("hosts")) +
+                parseStringSet(obj.optJSONArray("network")) +
+                parseStringSet(permObj?.optJSONArray("network")) +
+                parseStringSet(permObj?.optJSONArray("domains")) +
+                parseStringSet(permObj?.optJSONArray("hosts")) +
+                parseStringSet(permObj?.optJSONArray("allowedDomains")) +
+                parseStringSet(permObj?.optJSONArray("allowed_domains")) +
+                parseStringSet(permNetworkObj?.optJSONArray("domains")) +
+                parseStringSet(permNetworkObj?.optJSONArray("hosts")) +
+                parseStringSet(permNetworkObj?.optJSONArray("allowedDomains")) +
+                parseStringSet(permNetworkObj?.optJSONArray("allowed_hosts"))
+            ).toSet()
 
         val settingsArray = obj.optJSONArray("settingsSchema")
             ?: obj.optJSONArray("settings_schema")
@@ -288,6 +321,7 @@ object ExtensionManifestParser {
                         val secItems = sec.optJSONArray("items")
                             ?: sec.optJSONArray("tracks")
                             ?: sec.optJSONArray("results")
+                            ?: sec.optJSONArray("songs")
                             ?: continue
                         for (j in 0 until secItems.length()) {
                             secItems.optJSONObject(j)?.let { flattened.put(it) }
@@ -301,63 +335,95 @@ object ExtensionManifestParser {
             else -> return emptyList()
         }
 
-        return buildList {
+        val parsed = buildList {
             for (i in 0 until array.length()) {
                 val rawItem = array.optJSONObject(i) ?: continue
-                val unwrapped = rawItem.optJSONObject("track") ?: rawItem
-                parseSingleTrack(unwrapped, extension)?.let { add(it) }
+                val unwrapped = rawItem.optJSONObject("track")
+                    ?: rawItem.optJSONObject("item")
+                    ?: rawItem.optJSONObject("data")?.takeIf { it.has("name") || it.has("title") }
+                    ?: rawItem
+                val itemType = rawItem.optString("item_type")
+                    .ifBlank { unwrapped.optString("item_type") }
+                    .ifBlank { unwrapped.optString("type") }
+                    .lowercase()
+                parseSingleTrack(unwrapped, extension)?.let { add(itemType to it) }
             }
         }
+        // When searchAll / customSearch returns mixed tracks + albums + artists, prioritize playable tracks if present
+        val trackOnly = parsed.filter { (type, _) ->
+            type.isBlank() || type == "track" || type == "song" || type == "recording" || type == "music"
+        }
+        return (if (trackOnly.isNotEmpty()) trackOnly else parsed).map { it.second }
     }
 
     private fun extractPrimaryArray(obj: JSONObject): JSONArray {
-        return obj.optJSONArray("tracks")
-            ?: obj.optJSONArray("items")
-            ?: obj.optJSONArray("results")
-            ?: obj.optJSONArray("songs")
-            ?: obj.optJSONArray("data")
-            ?: obj.optJSONArray("albums")
-            ?: obj.optJSONArray("artists")
-            ?: JSONArray().apply { put(obj) }
+        // Direct top-level arrays
+        obj.optJSONArray("tracks")?.let { return it }
+        obj.optJSONArray("items")?.let { return it }
+        obj.optJSONArray("results")?.let { return it }
+        obj.optJSONArray("songs")?.let { return it }
+        obj.optJSONArray("data")?.let { return it }
+
+        // Nested provider containers (e.g., Spotify Web { tracks: { items: [...] } }, { data: { tracks: [...] } })
+        listOf("tracks", "results", "data", "songs", "searchResult", "search_result", "catalog").forEach { key ->
+            val nested = obj.optJSONObject(key)
+            if (nested != null) {
+                nested.optJSONArray("items")?.let { return it }
+                nested.optJSONArray("tracks")?.let { return it }
+                nested.optJSONArray("results")?.let { return it }
+                nested.optJSONArray("songs")?.let { return it }
+                nested.optJSONArray("data")?.let { return it }
+                nested.optJSONObject("tracks")?.optJSONArray("items")?.let { return it }
+            }
+        }
+
+        obj.optJSONArray("albums")?.let { return it }
+        obj.optJSONArray("artists")?.let { return it }
+
+        // Avoid turning pure error wrapper objects ({ error: "..." }) into phantom tracks
+        if (obj.has("error") && !obj.has("title") && !obj.has("name") && !obj.has("track_name")) {
+            return JSONArray()
+        }
+        return JSONArray().apply { put(obj) }
     }
 
     fun parseSingleTrack(obj: JSONObject, extension: InstalledExtension): Track? {
         val attrs = obj.optJSONObject("attributes")
+        val uriId = obj.optString("uri").trim().substringAfterLast(':').takeIf {
+            obj.optString("uri").contains(':') && it.isNotBlank()
+        }.orEmpty()
         val providerId = obj.optString("id")
             .ifBlank { obj.optString("trackId") }
             .ifBlank { obj.optString("track_id") }
+            .ifBlank { obj.optString("asin") }
+            .ifBlank { obj.optString("amazon_id") }
+            .ifBlank { obj.optString("amazonId") }
+            .ifBlank { obj.optString("spotify_id") }
+            .ifBlank { obj.optString("spotifyId") }
             .ifBlank { obj.optString("apple_music_id") }
             .ifBlank { obj.optString("qobuz_id") }
             .ifBlank { obj.optString("deezer_id") }
-            .ifBlank { obj.optString("spotify_id") }
+            .ifBlank { uriId }
             .trim()
         val title = obj.optString("title")
             .ifBlank { obj.optString("name") }
             .ifBlank { obj.optString("track_name") }
+            .ifBlank { obj.optString("trackName") }
             .ifBlank { attrs?.optString("name").orEmpty() }
             .trim()
         if (title.isBlank()) return null
         val effectiveProviderId = providerId.ifBlank { "item_${title.hashCode()}" }
 
-        val artist = obj.optString("artist")
-            .ifBlank { obj.optString("artists") }
-            .ifBlank { obj.optString("artistName") }
-            .ifBlank { obj.optString("artist_name") }
-            .ifBlank { obj.optString("performer") }
-            .ifBlank { attrs?.optString("artistName").orEmpty() }
-            .ifBlank { extractJoinedArtists(obj.optJSONArray("artists")) }
-            .ifBlank { "Unknown Artist" }
-        val album = obj.optString("album")
-            .ifBlank { obj.optString("albumTitle") }
-            .ifBlank { obj.optString("albumName") }
-            .ifBlank { obj.optString("album_name") }
-            .ifBlank { attrs?.optString("albumName").orEmpty() }
+        val artist = extractArtistName(obj, attrs).ifBlank { "Unknown Artist" }
+        val album = extractAlbumName(obj, attrs)
 
         val durationRaw = obj.optLong("durationMs", -1L)
         val durationMs = when {
             durationRaw > 0L -> durationRaw
             obj.optLong("duration_ms", -1L) > 0L -> obj.optLong("duration_ms")
             (attrs?.optLong("durationInMillis", -1L) ?: -1L) > 0L -> attrs!!.optLong("durationInMillis")
+            obj.optLong("duration_sec", -1L) > 0L -> obj.optLong("duration_sec") * 1000L
+            obj.optLong("durationSec", -1L) > 0L -> obj.optLong("durationSec") * 1000L
             obj.optLong("duration", -1L) > 0L -> {
                 val sec = obj.optLong("duration")
                 if (sec > 10_000L) sec else sec * 1000L
@@ -365,19 +431,10 @@ object ExtensionManifestParser {
             else -> 0L
         }
 
-        val rawArtwork = obj.optString("artworkUrl")
-            .ifBlank { obj.optString("artworkUri") }
-            .ifBlank { obj.optString("artwork_url") }
-            .ifBlank { obj.optString("coverUrl") }
-            .ifBlank { obj.optString("cover_url") }
-            .ifBlank { obj.optString("imageUrl") }
-            .ifBlank { obj.optString("image_url") }
-            .ifBlank { obj.optString("cover") }
-            .ifBlank { obj.optString("thumbnail") }
-            .ifBlank { obj.optJSONObject("artwork")?.optString("url").orEmpty() }
-            .ifBlank { attrs?.optJSONObject("artwork")?.optString("url").orEmpty() }
+        val rawArtwork = extractArtworkUrl(obj, attrs)
         val artwork = rawArtwork
             .takeIf { it.isNotBlank() }
+            ?.let { if (it.startsWith("//")) "https:$it" else it }
             ?.replace("{w}", "512")
             ?.replace("{h}", "512")
 
@@ -440,15 +497,135 @@ object ExtensionManifestParser {
         )
     }
 
+    private fun extractArtistName(obj: JSONObject, attrs: JSONObject?): String {
+        // Always inspect structured arrays/objects BEFORE optString so JSON arrays aren't stringified verbatim!
+        obj.optJSONArray("artists")?.let { arr ->
+            val joined = extractJoinedArtists(arr)
+            if (joined.isNotBlank()) return joined
+        }
+        obj.optJSONObject("artist")?.let { artistObj ->
+            val n = artistObj.optString("name").ifBlank { artistObj.optString("title") }.trim()
+            if (n.isNotBlank()) return n
+        }
+        obj.optJSONArray("artist")?.let { arr ->
+            val joined = extractJoinedArtists(arr)
+            if (joined.isNotBlank()) return joined
+        }
+        val stringCandidates = listOf(
+            "artist",
+            "artists",
+            "artistName",
+            "artist_name",
+            "primaryArtist",
+            "primary_artist",
+            "performer",
+            "album_artist",
+            "subtitle"
+        )
+        for (key in stringCandidates) {
+            val raw = obj.opt(key)
+            if (raw is String && raw.isNotBlank()) return raw.trim()
+        }
+        return attrs?.optString("artistName")?.trim().orEmpty()
+    }
+
+    private fun extractAlbumName(obj: JSONObject, attrs: JSONObject?): String {
+        obj.optJSONObject("album")?.let { albumObj ->
+            val n = albumObj.optString("name").ifBlank { albumObj.optString("title") }.trim()
+            if (n.isNotBlank()) return n
+        }
+        val stringCandidates = listOf("album", "album_name", "albumName", "albumTitle", "album_title")
+        for (key in stringCandidates) {
+            val raw = obj.opt(key)
+            if (raw is String && raw.isNotBlank()) return raw.trim()
+        }
+        return attrs?.optString("albumName")?.trim().orEmpty()
+    }
+
+    private fun extractArtworkUrl(obj: JSONObject, attrs: JSONObject?): String {
+        val rawBest = extractRawArtworkUrl(obj, attrs)
+        return ArtworkUrlUpgrader.bestUrl(rawBest).orEmpty()
+    }
+
+    private fun extractRawArtworkUrl(obj: JSONObject, attrs: JSONObject?): String {
+        val directStringKeys = listOf(
+            "artworkUrl", "artworkUri", "artwork_url",
+            "coverUrl", "cover_url", "imageUrl", "image_url",
+            "cover", "thumbnail", "image", "pic", "poster"
+        )
+        for (key in directStringKeys) {
+            val raw = obj.opt(key)
+            if (raw is String && raw.isNotBlank()) return raw.trim()
+        }
+        // Mornye standard `images` field can be String, JSONArray of strings/objects, or JSONObject
+        extractImageField(obj.opt("images")).takeIf { it.isNotBlank() }?.let { return it }
+        extractImageField(obj.opt("artwork")).takeIf { it.isNotBlank() }?.let { return it }
+        extractImageField(obj.opt("thumbnails")).takeIf { it.isNotBlank() }?.let { return it }
+        obj.optJSONObject("album")?.let { albumObj ->
+            extractImageField(albumObj.opt("images")).takeIf { it.isNotBlank() }?.let { return it }
+            extractImageField(albumObj.opt("artwork")).takeIf { it.isNotBlank() }?.let { return it }
+            for (key in listOf("cover_url", "coverUrl", "cover", "image", "imageUrl")) {
+                val raw = albumObj.opt(key)
+                if (raw is String && raw.isNotBlank()) return raw.trim()
+            }
+        }
+        return extractImageField(attrs?.opt("artwork"))
+    }
+
+    private fun extractImageField(raw: Any?): String {
+        return when (raw) {
+            is String -> raw.trim()
+            is JSONObject -> raw.optString("original")
+                .ifBlank { raw.optString("max") }
+                .ifBlank { raw.optString("extraLarge") }
+                .ifBlank { raw.optString("large") }
+                .ifBlank { raw.optString("url") }
+                .ifBlank { raw.optString("medium") }
+                .ifBlank { raw.optString("src") }
+                .trim()
+            is JSONArray -> {
+                var bestUrl = ""
+                var bestDim = -1
+                for (i in 0 until raw.length()) {
+                    val elem = raw.opt(i)
+                    when (elem) {
+                        is JSONObject -> {
+                            val url = extractImageField(elem)
+                            if (url.isBlank()) continue
+                            val dim = maxOf(
+                                elem.optInt("width", 0),
+                                elem.optInt("height", 0),
+                                elem.optInt("size", 0)
+                            )
+                            if (dim >= bestDim) {
+                                bestDim = dim
+                                bestUrl = url
+                            }
+                        }
+                        is String -> {
+                            if (elem.isNotBlank() && bestDim <= 0) {
+                                bestUrl = elem.trim()
+                            }
+                        }
+                    }
+                }
+                bestUrl
+            }
+            else -> ""
+        }
+    }
+
     private fun extractJoinedArtists(arr: JSONArray?): String {
         if (arr == null || arr.length() == 0) return ""
         val names = mutableListOf<String>()
         for (i in 0 until arr.length()) {
-            val str = arr.optString(i).takeIf { it.isNotBlank() && !it.startsWith("{") }
-            if (str != null) {
-                names += str
-            } else {
-                arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { names += it }
+            val elem = arr.opt(i)
+            when (elem) {
+                is String -> if (elem.isNotBlank()) names += elem.trim()
+                is JSONObject -> {
+                    val n = elem.optString("name").ifBlank { elem.optString("title") }.trim()
+                    if (n.isNotBlank()) names += n
+                }
             }
         }
         return names.joinToString(", ")

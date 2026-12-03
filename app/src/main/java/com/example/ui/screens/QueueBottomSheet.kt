@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,10 +23,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,8 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.PlaybackState
 import com.example.ui.components.AnimatedEqualizerBars
+import com.example.ui.components.DragReorderHandleBadge
 import com.example.ui.components.SourceFormatBadge
 import com.example.ui.components.TrackArtwork
+import com.example.ui.components.dragReorderItem
+import com.example.ui.components.rememberDragReorderState
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
@@ -77,6 +84,8 @@ fun QueueBottomSheet(
     val secondary = MaterialTheme.colorScheme.secondary
     var showSaveDialog by remember { mutableStateOf(false) }
     var playlistName by remember { mutableStateOf("Mixa Mix") }
+    var reorderMode by remember { mutableStateOf(false) }
+    val dragReorderState = rememberDragReorderState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -94,33 +103,59 @@ fun QueueBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Up Next Queue",
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Text(
-                        text = "${playbackState.queue.size} unified tracks",
+                        text = if (reorderMode) {
+                            "Drag handles to reorder tracks"
+                        } else {
+                            "${playbackState.queue.size} unified tracks"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (reorderMode) primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 if (playbackState.queue.isNotEmpty()) {
-                    FilledTonalButton(
-                        onClick = {
-                            MixaHaptics.tap(view)
-                            showSaveDialog = true
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier.testTag("save_queue_playlist_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save Mix")
+                        if (playbackState.queue.size > 1) {
+                            FilledTonalButton(
+                                onClick = {
+                                    MixaHaptics.toggle(view, !reorderMode)
+                                    reorderMode = !reorderMode
+                                },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (reorderMode) primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = if (reorderMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier.testTag("queue_drag_reorder_toggle")
+                            ) {
+                                Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (reorderMode) "Done" else "Reorder")
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                MixaHaptics.tap(view)
+                                showSaveDialog = true
+                            },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier.testTag("save_queue_playlist_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save Mix")
+                        }
                     }
                 }
             }
@@ -175,11 +210,21 @@ fun QueueBottomSheet(
                 contentPadding = PaddingValues(bottom = 28.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                itemsIndexed(playbackState.queue) { index, track ->
+                itemsIndexed(
+                    items = playbackState.queue,
+                    key = { index, track ->
+                        val occurrence = playbackState.queue.subList(0, index).count { it.id == track.id }
+                        "${track.id}#$occurrence"
+                    },
+                    contentType = { _, _ -> "queue_row" }
+                ) { index, track ->
+                    val occurrence = playbackState.queue.subList(0, index).count { it.id == track.id }
+                    val rowKey = "${track.id}#$occurrence"
                     val isCurrent = index == playbackState.currentIndex
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .dragReorderItem(key = rowKey, state = dragReorderState)
                             .clip(RoundedCornerShape(tokens.chipCornerRadius))
                             .background(
                                 if (isCurrent) MaterialTheme.colorScheme.primaryContainer
@@ -189,6 +234,22 @@ fun QueueBottomSheet(
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        AnimatedVisibility(
+                            visible = reorderMode,
+                            enter = fadeIn() + expandHorizontally(),
+                            exit = fadeOut() + shrinkHorizontally()
+                        ) {
+                            DragReorderHandleBadge(
+                                key = rowKey,
+                                index = index,
+                                itemCount = playbackState.queue.size,
+                                state = dragReorderState,
+                                onMove = onMoveItem,
+                                tag = "queue_drag_handle_$index",
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                        }
+
                         Box(modifier = Modifier.size(44.dp)) {
                             TrackArtwork(
                                 artworkUri = track.artworkUri,
@@ -239,36 +300,12 @@ fun QueueBottomSheet(
 
                         IconButton(
                             onClick = {
-                                if (index > 0) {
-                                    MixaHaptics.tick(view)
-                                    onMoveItem(index, index - 1)
-                                }
-                            },
-                            enabled = index > 0,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                if (index < playbackState.queue.lastIndex) {
-                                    MixaHaptics.tick(view)
-                                    onMoveItem(index, index + 1)
-                                }
-                            },
-                            enabled = index < playbackState.queue.lastIndex,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
-                        }
-                        IconButton(
-                            onClick = {
                                 MixaHaptics.reject(view)
                                 onRemoveItem(index)
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", modifier = Modifier.size(18.dp))
                         }
                     }
                 }

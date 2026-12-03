@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
@@ -34,7 +35,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,15 +75,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
 import com.example.domain.model.TrackSource
+import com.example.ui.components.glass.LiquidGlassPrimaryButton
+import com.example.ui.components.glass.LiquidGlassSecondaryButton
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
 import com.example.ui.theme.hapticClickable
 import com.example.ui.theme.hapticCombinedClickable
+import java.util.Locale
 
 fun formatDurationMs(durationMs: Long): String {
     if (durationMs <= 0L) return "--:--"
@@ -91,9 +97,9 @@ fun formatDurationMs(durationMs: Long): String {
     val minutes = (totalSeconds % 3600L) / 60L
     val seconds = totalSeconds % 60L
     return if (hours > 0L) {
-        String.format("%d:%02d:%02d", hours, minutes, seconds)
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format("%d:%02d", minutes, seconds)
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
     }
 }
 
@@ -102,29 +108,56 @@ fun TrackArtwork(
     artworkUri: String?,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp
+    cornerRadius: Dp = 12.dp,
+    decodeSizePx: Int = 320,
+    useGenericMusicIconFallback: Boolean = false,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconSize: Dp = 44.dp
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val context = LocalContext.current
     val placeholder = painterResource(id = R.drawable.img_vinyl_placeholder)
+    var loadFailed by remember(artworkUri) { mutableStateOf(false) }
+    val imageRequest = remember(context, artworkUri, decodeSizePx) {
+        ImageRequest.Builder(context)
+            .data(artworkUri)
+            .size(decodeSizePx)
+            .crossfade(true)
+            .build()
+    }
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(artworkUri)
-                .crossfade(true)
-                .build(),
-            placeholder = placeholder,
-            error = placeholder,
-            fallback = placeholder,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (useGenericMusicIconFallback && (artworkUri.isNullOrBlank() || loadFailed)) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = contentDescription ?: "Music artwork",
+                tint = iconTint,
+                modifier = Modifier.size(iconSize)
+            )
+        } else if (useGenericMusicIconFallback) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            AsyncImage(
+                model = imageRequest,
+                placeholder = placeholder,
+                error = placeholder,
+                fallback = placeholder,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
@@ -210,85 +243,28 @@ fun PlaylistCoverArt(
 }
 
 val HiResGoldAccent = Color(0xFFF5C451)
-private val HiResGoldLightText = Color(0xFF8A6500)
 
+/**
+ * Monochrome inline technical audio spec text (replaces all legacy colored pills across the app).
+ * Embeds codec, bit-depth/sample-rate, and bitrate/bandwidth directly into each tile.
+ */
 @Composable
 fun SourceFormatBadge(
     track: Track,
     modifier: Modifier = Modifier
 ) {
-    val tokens = LocalSonoraTokens.current
-    val (bgColor, textColor, label) = when (track.source) {
-        TrackSource.DIRECT_STREAM -> {
-            val baseLabel = if (track.isHiRes) {
-                "HI-RES • ${track.qualityBadgeLabel}"
-            } else {
-                track.qualityBadgeLabel
-            }
-            val fullLabel = if (track.isLiveStream) "$baseLabel • LIVE" else baseLabel
-            when {
-                track.isHiRes -> Triple(
-                    HiResGoldAccent.copy(alpha = if (tokens.isDark) 0.20f else 0.24f),
-                    if (tokens.isDark) HiResGoldAccent else HiResGoldLightText,
-                    fullLabel
-                )
-                track.isLossless -> Triple(
-                    WaveformTealPlayed.copy(alpha = if (tokens.isDark) 0.18f else 0.20f),
-                    if (tokens.isDark) WaveformTealPlayed else Color(0xFF007A66),
-                    fullLabel
-                )
-                else -> Triple(
-                    MaterialTheme.colorScheme.secondaryContainer,
-                    MaterialTheme.colorScheme.secondary,
-                    fullLabel
-                )
-            }
-        }
-        TrackSource.EXTENSION -> {
-            val baseLabel = track.qualityBadgeLabel
-            when {
-                track.isHiRes -> Triple(
-                    HiResGoldAccent.copy(alpha = if (tokens.isDark) 0.20f else 0.24f),
-                    if (tokens.isDark) HiResGoldAccent else HiResGoldLightText,
-                    baseLabel
-                )
-                track.isLossless -> Triple(
-                    WaveformTealPlayed.copy(alpha = if (tokens.isDark) 0.18f else 0.20f),
-                    if (tokens.isDark) WaveformTealPlayed else Color(0xFF007A66),
-                    baseLabel
-                )
-                else -> Triple(
-                    MaterialTheme.colorScheme.secondaryContainer,
-                    MaterialTheme.colorScheme.secondary,
-                    baseLabel
-                )
-            }
-        }
-        TrackSource.YOUTUBE -> Triple(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.primary,
-            "YT • ${track.audioFormatLabel}"
-        )
-        TrackSource.LOCAL -> Triple(
-            if (track.isHiRes) HiResGoldAccent.copy(alpha = 0.20f) else MaterialTheme.colorScheme.tertiaryContainer,
-            if (track.isHiRes) (if (tokens.isDark) HiResGoldAccent else HiResGoldLightText) else MaterialTheme.colorScheme.tertiary,
-            track.qualityBadgeLabel
-        )
-    }
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = bgColor
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (track.isHiRes || track.isLossless) FontWeight.Bold else FontWeight.Medium,
-            color = textColor,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
+    Text(
+        text = track.compactTechnicalLine,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 11.sp,
+            letterSpacing = 0.15.sp
+        ),
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -367,8 +343,9 @@ fun TrackRowItem(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
 
+    val tileShape = RoundedCornerShape(tokens.cardCornerRadius)
     val containerColor = if (isCurrent) {
-        MaterialTheme.colorScheme.primaryContainer
+        MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
     }
@@ -376,14 +353,19 @@ fun TrackRowItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(tokens.cardCornerRadius))
+            .clip(tileShape)
             .background(containerColor)
+            .border(
+                width = if (isCurrent) 1.dp else 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isCurrent) 0.28f else 0.08f),
+                shape = tileShape
+            )
             .hapticCombinedClickable(
                 clickKind = MixaHapticKind.CONFIRM,
                 onLongClick = { menuExpanded = true },
                 onClick = onClick
             )
-            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)
             .testTag("track_item_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -399,10 +381,10 @@ fun TrackRowItem(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(11.dp))
-                        .background(Color.Black.copy(alpha = 0.52f)),
+                        .background(Color.Black.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    AnimatedEqualizerBars(isPlaying = isPlaying)
+                    AnimatedEqualizerBars(isPlaying = isPlaying, barColor = Color.White)
                 }
             }
         }
@@ -415,7 +397,7 @@ fun TrackRowItem(
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold
                 ),
-                color = if (isCurrent) primary else MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -424,7 +406,7 @@ fun TrackRowItem(
                 text = buildString {
                     append(track.artist)
                     if (track.album.isNotBlank()) {
-                        append(" • ")
+                        append(" · ")
                         append(track.album)
                     }
                 },
@@ -433,20 +415,27 @@ fun TrackRowItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(5.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SourceFormatBadge(track = track)
-                if (track.durationMs > 0L) {
-                    Text(
-                        text = formatDurationMs(track.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Spacer(modifier = Modifier.height(3.dp))
+            // Integrated technical audio line directly in the tile (no colored pill)
+            val integratedMeta = remember(track.id, track.activeVariantId, track.bitrateKbps, track.sampleRateHz, track.durationMs) {
+                buildString {
+                    append(track.compactTechnicalLine)
+                    if (track.durationMs > 0L) {
+                        append(" · ")
+                        append(formatDurationMs(track.durationMs))
+                    }
                 }
             }
+            Text(
+                text = integratedMeta,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    letterSpacing = 0.15.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.54f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         if (showRadioIconButton &&
@@ -510,7 +499,7 @@ fun TrackRowItem(
             ) {
                 DropdownMenuItem(
                     text = { Text("Play Next") },
-                    leadingIcon = { Icon(Icons.Rounded.PlaylistPlay, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null) },
                     onClick = {
                         MixaHaptics.tap(view)
                         menuExpanded = false
@@ -793,59 +782,44 @@ fun AddToPlaylistDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilledTonalButton(
+                    LiquidGlassSecondaryButton(
                         onClick = {
-                            MixaHaptics.tap(view)
                             if (playlists.isNotEmpty()) {
                                 showCreateField = false
                             } else {
                                 onDismiss()
                             }
                         },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
                         modifier = Modifier.weight(1f).height(48.dp)
                     ) {
-                        Text(if (playlists.isNotEmpty()) "Back" else "Cancel")
+                        Text(if (playlists.isNotEmpty()) "Back" else "Cancel", fontWeight = FontWeight.SemiBold)
                     }
-                    Button(
+                    LiquidGlassPrimaryButton(
                         onClick = {
                             if (newPlaylistName.isNotBlank()) {
-                                MixaHaptics.confirm(view)
                                 onCreateAndAdd(newPlaylistName.trim())
                                 onDismiss()
                             }
                         },
                         enabled = newPlaylistName.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = primary),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
                             .testTag("confirm_create_and_add_button")
                     ) {
-                        Text("Create & Add")
+                        Text("Create & Add", fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
-                FilledTonalButton(
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        showCreateField = true
-                    },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = primary
-                    ),
+                LiquidGlassPrimaryButton(
+                    onClick = { showCreateField = true },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("toggle_create_playlist_field")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Create New Playlist")
+                    Text("Create New Playlist", fontWeight = FontWeight.SemiBold)
                 }
             }
         }

@@ -14,6 +14,13 @@ import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 
 sealed interface RecoveryDecision {
+    data class SwitchToHlsManifest(
+        val hlsUrl: String,
+        val headers: Map<String, String>,
+        val fallbackVideoId: String?,
+        val statusHint: String
+    ) : RecoveryDecision
+
     data class RetryStream(
         val preferOpus: Boolean,
         val allowHlsFallback: Boolean,
@@ -30,8 +37,8 @@ sealed interface RecoveryDecision {
  * Dedicated in-app Stream Error Handling & Recovery Layer.
  *
  * Classifies Media3 / OkHttp / InnerTube / NewPipe failures, coordinates automated
- * multi-stage recovery (codec flip -> HLS adaptive fallback -> cache purge), and translates
- * remaining failures into actionable user recovery options.
+ * multi-stage recovery (HLS upgrade -> codec flip -> ISRC/extension refresh -> cache purge),
+ * and translates remaining failures into actionable user recovery options.
  */
 class StreamErrorHandler(
     private val innerTubeClient: InnerTubeClient
@@ -59,6 +66,15 @@ class StreamErrorHandler(
         autoSkipBrokenTracks: Boolean,
         hasNextTrack: Boolean
     ): RecoveryDecision {
+        findCause<HlsStreamRedirectException>(error)?.let { hlsRedirect ->
+            return RecoveryDecision.SwitchToHlsManifest(
+                hlsUrl = hlsRedirect.hlsUrl,
+                headers = hlsRedirect.headers,
+                fallbackVideoId = hlsRedirect.fallbackVideoId,
+                statusHint = "Switching to adaptive HLS stream…"
+            )
+        }
+
         val trackKey = track?.id ?: "unknown"
         val attempt = trackAttempts.merge(trackKey, 1) { old, one -> old + one } ?: 1
         val info = classifyError(
@@ -106,6 +122,34 @@ class StreamErrorHandler(
                         statusHint = "Refreshing stream tokens…"
                     )
                 }
+            }
+        } else if (track?.source == TrackSource.EXTENSION) {
+            when {
+                attempt == 1 && info.category != StreamErrorCategory.NETWORK_UNAVAILABLE -> {
+                    return RecoveryDecision.RetryStream(
+                        preferOpus = defaultPreferOpus,
+                        allowHlsFallback = true,
+                        purgeVideoCache = true,
+                        statusHint = "Refreshing extension & ISRC cross-match…"
+                    )
+                }
+                attempt == 2 && info.category != StreamErrorCategory.NETWORK_UNAVAILABLE -> {
+                    return RecoveryDecision.RetryStream(
+                        preferOpus = !defaultPreferOpus,
+                        allowHlsFallback = true,
+                        purgeVideoCache = true,
+                        statusHint = "Retrying fallback audio bridge…"
+                    )
+                }
+            }
+        } else if (track?.source == TrackSource.DIRECT_STREAM) {
+            if (attempt == 1 && info.category != StreamErrorCategory.NETWORK_UNAVAILABLE) {
+                return RecoveryDecision.RetryStream(
+                    preferOpus = defaultPreferOpus,
+                    allowHlsFallback = true,
+                    purgeVideoCache = false,
+                    statusHint = "Reconnecting direct stream…"
+                )
             }
         }
 

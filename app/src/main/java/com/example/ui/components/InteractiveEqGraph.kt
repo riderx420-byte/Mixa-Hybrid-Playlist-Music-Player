@@ -7,6 +7,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -159,7 +160,7 @@ object EqSnapHelper {
         if (!spec.shouldTrigger) return
         val vibrator: Vibrator? = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+                Api31VibratorHelper.getDefaultVibrator(context)
             } else {
                 context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
@@ -212,6 +213,13 @@ object EqSnapHelper {
                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             else -> performStepTickHaptic(view)
         }
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.S)
+private object Api31VibratorHelper {
+    fun getDefaultVibrator(context: Context): Vibrator? {
+        return context.getSystemService(VibratorManager::class.java)?.defaultVibrator
     }
 }
 

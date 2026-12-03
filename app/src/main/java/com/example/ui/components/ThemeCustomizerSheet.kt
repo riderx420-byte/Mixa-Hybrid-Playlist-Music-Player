@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,7 +73,8 @@ fun ThemeCustomizerSheet(
     onSelectAccent: (ThemeAccent) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectCornerStyle: (ThemeCornerStyle) -> Unit,
-    onSelectBackdropStyle: (PlayerBackdropStyle) -> Unit
+    onSelectBackdropStyle: (PlayerBackdropStyle) -> Unit,
+    onToggleGlassmorphism: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val view = LocalView.current
@@ -135,7 +137,8 @@ fun ThemeCustomizerSheet(
                 onSelectAccent = onSelectAccent,
                 onToggleDynamicColor = onToggleDynamicColor,
                 onSelectCornerStyle = onSelectCornerStyle,
-                onSelectBackdropStyle = onSelectBackdropStyle
+                onSelectBackdropStyle = onSelectBackdropStyle,
+                onToggleGlassmorphism = onToggleGlassmorphism
             )
         }
     }
@@ -194,7 +197,7 @@ fun ThemePreviewCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${settings.cornerStyle.label} • ${settings.playerBackdropStyle.label}",
+                    text = "${if (settings.glassmorphismEnabled) "Glassmorphism" else "Simple Palette"} • ${settings.cornerStyle.label}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -227,6 +230,7 @@ fun ThemeCustomizationControls(
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectCornerStyle: (ThemeCornerStyle) -> Unit,
     onSelectBackdropStyle: (PlayerBackdropStyle) -> Unit,
+    onToggleGlassmorphism: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalSonoraTokens.current
@@ -238,6 +242,63 @@ fun ThemeCustomizationControls(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // 0. Glassmorphism vs Simple Palette Switch
+        Surface(
+            shape = RoundedCornerShape(tokens.cardCornerRadius),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = if (!settings.glassmorphismEnabled) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = primary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = if (settings.glassmorphismEnabled) "Glassmorphism Mode" else "Simple Palette Mode",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (settings.glassmorphismEnabled) {
+                                "Translucent refracting glass, ambient lights & frosted bars"
+                            } else {
+                                "Clean flat Material palette with zero blur or glass shaders"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = settings.glassmorphismEnabled,
+                    onCheckedChange = { enabled ->
+                        MixaHaptics.toggle(view, enabled)
+                        onToggleGlassmorphism(enabled)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = primary
+                    ),
+                    modifier = Modifier.testTag("theme_glassmorphism_switch")
+                )
+            }
+        }
         // 1. Surface Mode
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -280,7 +341,134 @@ fun ThemeCustomizationControls(
             }
         }
 
-        // 2. Accent Palette Swatches
+        // 2. Curated Semantic Palettes (Full Surface + Container + Accent + Border systems)
+        val semanticPresets = ThemeAccent.entries.filter { it.isSemanticPreset }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Curated Semantic Palettes",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                semanticPresets.forEach { preset ->
+                    val spec = preset.semanticPalette ?: return@forEach
+                    val isSelected = settings.themeAccent == preset && !settings.useDynamicColor
+                    val bgColor = Color(spec.backgroundHex)
+                    val cardColor = Color(spec.surfaceHex)
+                    val primarySwatch = Color(spec.primaryHex)
+                    val secondarySwatch = Color(spec.secondaryHex)
+                    val borderSwatch = Color(spec.borderHex)
+                    val textSwatch = Color(spec.primaryTextHex)
+                    val mutedSwatch = Color(spec.mutedTextHex)
+
+                    Surface(
+                        shape = RoundedCornerShape(tokens.cardCornerRadius),
+                        color = cardColor,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) primarySwatch else borderSwatch
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(tokens.cardCornerRadius))
+                            .hapticClickable(kind = MixaHapticKind.CONFIRM) {
+                                if (settings.useDynamicColor) {
+                                    onToggleDynamicColor(false)
+                                }
+                                onSelectThemeMode(spec.recommendedMode)
+                                onSelectAccent(preset)
+                            }
+                            .testTag("theme_semantic_${preset.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = bgColor,
+                                    border = BorderStroke(1.dp, borderSwatch),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(11.dp)
+                                                    .clip(CircleShape)
+                                                    .background(primarySwatch)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(11.dp)
+                                                    .clip(CircleShape)
+                                                    .background(secondarySwatch)
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textSwatch,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = spec.tagline,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = mutedSwatch,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = primarySwatch,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected palette",
+                                            tint = if (primarySwatch.red * 0.299f + primarySwatch.green * 0.587f + primarySwatch.blue * 0.114f > 0.55f) {
+                                                Color(0xFF0B0B0D)
+                                            } else {
+                                                Color.White
+                                            },
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Accent Signature Swatches
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -291,7 +479,7 @@ fun ThemeCustomizationControls(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Accent Signature",
+                    text = "Classic Accent Signature",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -301,7 +489,7 @@ fun ThemeCustomizationControls(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ThemeAccent.entries.forEach { accent ->
+                ThemeAccent.entries.filterNot { it.isSemanticPreset }.forEach { accent ->
                     val isSelected = settings.themeAccent == accent && !settings.useDynamicColor
                     val swatchColor = Color(accent.primaryHex)
                     val secondaryColor = Color(accent.tertiaryHex)

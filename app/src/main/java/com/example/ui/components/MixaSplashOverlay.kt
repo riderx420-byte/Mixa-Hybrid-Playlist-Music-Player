@@ -38,40 +38,53 @@ import kotlinx.coroutines.delay
 @Composable
 fun MixaSplashOverlay(
     visible: Boolean,
+    isContentReady: Boolean = true,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     var revealLogo by remember { mutableStateOf(false) }
+    var minRevealElapsed by remember { mutableStateOf(false) }
+    var safetyTimedOut by remember { mutableStateOf(false) }
+    var didFinish by remember { mutableStateOf(false) }
 
     val logoScale by animateFloatAsState(
-        targetValue = if (revealLogo) 1f else 0.90f,
+        targetValue = if (revealLogo) 1f else 0.93f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
         ),
         label = "mixa_splash_scale"
     )
     val logoAlpha by animateFloatAsState(
         targetValue = if (revealLogo) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
         label = "mixa_splash_alpha"
     )
 
     LaunchedEffect(visible) {
         if (visible) {
             revealLogo = true
-            delay(180L)
+            delay(140L)
             MixaHaptics.confirm(view)
-            delay(760L)
+            delay(210L)
+            minRevealElapsed = true
+            delay(350L)
+            safetyTimedOut = true
+        }
+    }
+
+    LaunchedEffect(visible, minRevealElapsed, isContentReady, safetyTimedOut) {
+        if (visible && !didFinish && ((minRevealElapsed && isContentReady) || safetyTimedOut)) {
+            didFinish = true
             onFinished()
         }
     }
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(120)),
-        exit = fadeOut(tween(280, easing = FastOutSlowInEasing)),
+        enter = fadeIn(tween(80)),
+        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
         modifier = modifier.fillMaxSize()
     ) {
         Box(

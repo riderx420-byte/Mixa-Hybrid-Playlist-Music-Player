@@ -120,6 +120,7 @@ class LocalMediaScanner(private val context: Context) {
             var artist: String? = null
             var album: String? = null
             var durationMs = 0L
+            var embeddedArtUri: String? = null
 
             try {
                 retriever.setDataSource(context, uri)
@@ -128,6 +129,13 @@ class LocalMediaScanner(private val context: Context) {
                 album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
                 durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
+                val picBytes = retriever.embeddedPicture
+                if (picBytes != null && picBytes.size >= 512) {
+                    val artDir = File(context.cacheDir, "highres_artwork").apply { mkdirs() }
+                    val artFile = File(artDir, "doc_${uri.toString().hashCode().toUInt()}.jpg")
+                    artFile.writeBytes(picBytes)
+                    embeddedArtUri = Uri.fromFile(artFile).toString()
+                }
             } catch (_: Exception) {
             } finally {
                 runCatching { retriever.release() }
@@ -153,7 +161,7 @@ class LocalMediaScanner(private val context: Context) {
                 artist = artist?.takeIf { it.isNotBlank() } ?: "Local File",
                 album = album.orEmpty(),
                 durationMs = durationMs,
-                artworkUri = null,
+                artworkUri = embeddedArtUri,
                 contentUri = uri.toString(),
                 videoId = null,
                 audioFormatLabel = formatLabel,

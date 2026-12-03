@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -49,7 +50,9 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +62,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -68,9 +73,14 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
-import com.example.ui.components.HiResGoldAccent
 import com.example.ui.components.PlaylistCoverArt
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.glass.LiquidGlassBackdropHost
+import com.example.ui.components.glass.LiquidGlassPrimaryButton
+import com.example.ui.components.glass.LiquidGlassSecondaryButton
+import com.example.ui.components.glass.LiquidGlassSpec
+import com.example.ui.components.glass.liquidGlassSurface
+import com.example.ui.components.nitro.NitroCollapsibleLargeTitleHeader
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
@@ -100,137 +110,114 @@ fun PlaylistsScreen(
 
     val totalTracksCount = remember(playlists) { playlists.sumOf { it.trackCount } }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Surface(
-            shape = RoundedCornerShape(tokens.heroCornerRadius),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                tertiary.copy(alpha = 0.22f),
-                                primary.copy(alpha = 0.14f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(
-                        text = "HYBRID COLLECTIONS",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = secondary
-                    )
-                    Text(
-                        text = "Playlists",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${playlists.size} playlists • $totalTracksCount unified tracks",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Button(
-                    onClick = {
-                        MixaHaptics.confirm(view)
-                        showCreateSheet = true
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = primary),
-                    modifier = Modifier.testTag("create_playlist_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.action_create_playlist))
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        if (playlists.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(RoundedCornerShape(tokens.heroCornerRadius))
-                            .background(tertiary.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                            contentDescription = null,
-                            tint = tertiary,
-                            modifier = Modifier.size(36.dp)
-                        )
-                    }
-                    Text(
-                        text = "No hybrid playlists yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Combine offline device FLAC/MP3 files, YouTube Music tracks, and live lossless radio stations in one unified queue.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = {
-                            MixaHaptics.confirm(view)
-                            showCreateSheet = true
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = primary)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Create First Playlist")
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 140.dp)
-            ) {
-                items(playlists, key = { it.id }) { playlist ->
-                    PlaylistCard(
-                        playlist = playlist,
-                        onClick = { onOpenPlaylist(playlist.id) },
-                        onPlay = {
-                            if (playlist.tracks.isNotEmpty()) {
-                                onPlayPlaylist(playlist.tracks)
-                            }
-                        },
-                        onOpenOptions = { optionsPlaylist = playlist }
-                    )
-                }
-            }
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerTopPadding = with(density) {
+        if (headerHeightPx > 0) headerHeightPx.toDp() + 8.dp else 118.dp
+    }
+    val listState = rememberLazyListState()
+    val isHeaderCollapsed by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 16
         }
     }
+
+    LiquidGlassBackdropHost(
+        modifier = modifier.fillMaxSize(),
+        backdropContent = {
+            if (playlists.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = headerTopPadding, start = 24.dp, end = 24.dp, bottom = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(tokens.heroCornerRadius))
+                                .background(Color.White.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                        Text(
+                            text = "No hybrid playlists yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Combine offline device FLAC/MP3 files, YouTube Music tracks, and live lossless radio stations in one unified queue.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LiquidGlassPrimaryButton(onClick = { showCreateSheet = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Create First Playlist", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = headerTopPadding, bottom = 210.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    items(
+                        items = playlists,
+                        key = { it.id },
+                        contentType = { "playlist_card" }
+                    ) { playlist ->
+                        PlaylistCard(
+                            playlist = playlist,
+                            onClick = { onOpenPlaylist(playlist.id) },
+                            onPlay = {
+                                if (playlist.tracks.isNotEmpty()) {
+                                    onPlayPlaylist(playlist.tracks)
+                                }
+                            },
+                            onOpenOptions = { optionsPlaylist = playlist }
+                        )
+                    }
+                }
+            }
+        },
+        overlayContent = {
+            NitroCollapsibleLargeTitleHeader(
+                overline = "HYBRID COLLECTIONS",
+                title = "Playlists",
+                subtitle = "${playlists.size} playlists · $totalTracksCount unified tracks",
+                isCollapsed = isHeaderCollapsed,
+                onMeasuredHeightPx = { headerHeightPx = it },
+                modifier = Modifier.align(Alignment.TopCenter),
+                actions = {
+                    LiquidGlassPrimaryButton(
+                        onClick = { showCreateSheet = true },
+                        modifier = Modifier.testTag("create_playlist_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = stringResource(R.string.action_create_playlist),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            )
+        }
+    )
 
     if (showCreateSheet) {
         PlaylistEditorSheet(
@@ -350,53 +337,51 @@ private fun PlaylistCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                val mixSummary = remember(
+                    playlist.trackCount,
+                    playlist.localCount,
+                    playlist.youtubeCount,
+                    playlist.extensionCount,
+                    playlist.radioCount,
+                    playlist.totalDurationMs
                 ) {
-                    PlaylistMixBadge(
-                        text = "${playlist.trackCount} ${if (playlist.trackCount == 1) "track" else "tracks"}",
-                        color = primary
-                    )
-                    if (playlist.localCount > 0) {
-                        PlaylistMixBadge(text = "${playlist.localCount} Local", color = tertiary)
-                    }
-                    if (playlist.youtubeCount > 0) {
-                        PlaylistMixBadge(text = "${playlist.youtubeCount} YT", color = secondary)
-                    }
-                    if (playlist.extensionCount > 0) {
-                        PlaylistMixBadge(text = "${playlist.extensionCount} Ext", color = tokens.emeraldAccent)
-                    }
-                    if (playlist.radioCount > 0) {
-                        PlaylistMixBadge(text = "${playlist.radioCount} Radio", color = HiResGoldAccent)
-                    }
-                    if (playlist.totalDurationMs > 0L) {
-                        PlaylistMixBadge(
-                            text = formatDurationMs(playlist.totalDurationMs),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    buildList {
+                        add("${playlist.trackCount} ${if (playlist.trackCount == 1) "track" else "tracks"}")
+                        if (playlist.localCount > 0) add("${playlist.localCount} Local")
+                        if (playlist.youtubeCount > 0) add("${playlist.youtubeCount} YT")
+                        if (playlist.extensionCount > 0) add("${playlist.extensionCount} Ext")
+                        if (playlist.radioCount > 0) add("${playlist.radioCount} Radio")
+                        if (playlist.totalDurationMs > 0L) add(formatDurationMs(playlist.totalDurationMs))
+                    }.joinToString(" · ")
                 }
+                Text(
+                    text = mixSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             if (playlist.tracks.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = primary.copy(alpha = 0.16f),
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .hapticClickable(kind = MixaHapticKind.CONFIRM, onClick = onPlay)
-                        .testTag("play_playlist_button_${playlist.id}")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play playlist",
-                            tint = primary
+                        .liquidGlassSurface(
+                            spec = LiquidGlassSpec.SecondaryButton,
+                            cornerRadius = 12.dp
                         )
-                    }
+                        .hapticClickable(kind = MixaHapticKind.CONFIRM, onClick = onPlay)
+                        .testTag("play_playlist_button_${playlist.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play playlist",
+                        tint = Color.White
+                    )
                 }
             }
 
@@ -424,18 +409,13 @@ fun PlaylistMixBadge(
     text: String,
     color: Color
 ) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = color.copy(alpha = 0.14f)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(end = 6.dp)
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -556,36 +536,24 @@ fun PlaylistEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                FilledTonalButton(
-                    onClick = {
-                        MixaHaptics.tap(view)
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                LiquidGlassSecondaryButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text("Cancel")
+                    Text("Cancel", fontWeight = FontWeight.SemiBold)
                 }
-                Button(
+                LiquidGlassPrimaryButton(
                     onClick = {
                         if (name.isNotBlank()) {
-                            MixaHaptics.confirm(view)
                             onSave(name.trim(), description.trim())
                         }
                     },
                     enabled = name.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = primary),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .testTag("playlist_editor_save_button")
                 ) {
-                    Text(if (isEdit) "Save Changes" else "Create Playlist")
+                    Text(if (isEdit) "Save Changes" else "Create Playlist", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -664,7 +632,7 @@ fun PlaylistOptionsSheet(
                     icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
                     title = "Show Playlist",
                     subtitle = "Inspect track mix & reorder",
-                    accent = primary,
+                    accent = Color.White,
                     onClick = {
                         onDismiss()
                         onOpen()
@@ -677,7 +645,7 @@ fun PlaylistOptionsSheet(
                     icon = Icons.Rounded.PlayArrow,
                     title = "Play Mix",
                     subtitle = "Start from track 1",
-                    accent = primary,
+                    accent = Color.White,
                     onClick = {
                         onDismiss()
                         onPlayAll()
@@ -687,7 +655,7 @@ fun PlaylistOptionsSheet(
                     icon = Icons.Rounded.Shuffle,
                     title = "Shuffle Mix",
                     subtitle = "Play all tracks in random order",
-                    accent = secondary,
+                    accent = Color.White,
                     onClick = {
                         onDismiss()
                         onShuffle()
@@ -697,7 +665,7 @@ fun PlaylistOptionsSheet(
                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
                     title = "Add Mix to Up Next",
                     subtitle = "Append all ${playlist.trackCount} tracks to active queue",
-                    accent = tokens.emeraldAccent,
+                    accent = Color.White,
                     onClick = {
                         onDismiss()
                         onAddToQueue()
@@ -709,7 +677,7 @@ fun PlaylistOptionsSheet(
                 icon = Icons.Rounded.Edit,
                 title = "Rename & Edit Notes",
                 subtitle = "Change playlist name or description",
-                accent = MaterialTheme.colorScheme.onSurface,
+                accent = Color.White,
                 onClick = {
                     onDismiss()
                     onEdit()
