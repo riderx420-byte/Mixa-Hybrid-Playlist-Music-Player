@@ -29,9 +29,6 @@ import com.example.player.AudioEffectsManager
 import com.example.player.PlaybackController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +42,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class LibraryTab(val label: String) {
     ALL_LOCAL("Local Audio"),
@@ -179,6 +178,7 @@ class SonoraViewModel(
     private var lyricsFetchJob: Job? = null
     private var hasLoadedExploreOnce: Boolean = false
     private var hasLoadedMainOnce: Boolean = false
+    private var lastEnabledExtensionIds: List<String>? = null
 
     val playbackState: StateFlow<PlaybackState> = playbackController.playbackState
     val playbackProgress: StateFlow<PlaybackProgress> = playbackController.playbackProgress
@@ -323,10 +323,56 @@ class SonoraViewModel(
                         errorMessage = if (pickerStillValid) it.errorMessage else null
                     )
                 }
-                if (hasLoadedMainOnce) {
+                val enabledIds = enabledExts.map { it.id }
+                val previousEnabledIds = lastEnabledExtensionIds
+                lastEnabledExtensionIds = enabledIds
+                if (hasLoadedMainOnce && previousEnabledIds != null && enabledIds != previousEnabledIds) {
                     loadMainPlatformShelves()
                 }
             }
+        }
+        viewModelScope.launch {
+            libraryUiState
+                .map { it.directStreamTracks to it.localTracks }
+                .distinctUntilChanged()
+                .collect { (directTracks, localTracks) ->
+                    if (!hasLoadedMainOnce) return@collect
+                    val latestRadio = directTracks.ifEmpty { HiResStreamCatalog.curatedHiResStations }.take(10)
+                    val latestLocal = localTracks.take(10)
+                    _mainHubUiState.update { state ->
+                        val remoteShelves = state.shelves.filterNot {
+                            it.platformId == "live_radio" || it.platformId == "local_device"
+                        }
+                        val updated = buildList {
+                            addAll(remoteShelves)
+                            if (latestRadio.isNotEmpty()) {
+                                add(
+                                    PlatformShowcaseShelf(
+                                        platformId = "live_radio",
+                                        platformName = "Live Hi-Res Radio",
+                                        badgeLabel = "Radio",
+                                        subtitle = "Lossless live broadcasts",
+                                        tracks = latestRadio,
+                                        isLoading = false
+                                    )
+                                )
+                            }
+                            if (latestLocal.isNotEmpty()) {
+                                add(
+                                    PlatformShowcaseShelf(
+                                        platformId = "local_device",
+                                        platformName = "Local Device Library",
+                                        badgeLabel = "Offline",
+                                        subtitle = "On-device FLAC, MP3 & lossless audio",
+                                        tracks = latestLocal,
+                                        isLoading = false
+                                    )
+                                )
+                            }
+                        }
+                        state.copy(shelves = updated)
+                    }
+                }
         }
         viewModelScope.launch {
             repository.userSettings
@@ -489,8 +535,15 @@ class SonoraViewModel(
         if (_exploreUiState.value.selectedSource is ExploreSource.YouTubeMusic) {
             suggestionJob = viewModelScope.launch {
                 delay(250L)
-                repository.getSearchSuggestions(newQuery).onSuccess { suggestions ->
-                    _exploreUiState.update { it.copy(suggestions = suggestions) }
+                val result = runCatching {
+                    withTimeoutOrNull(6_000L) {
+                        repository.getSearchSuggestions(newQuery)
+                    }
+                }.getOrNull()
+                result?.onSuccess { suggestions ->
+                    if (_exploreUiState.value.query == newQuery) {
+                        _exploreUiState.update { it.copy(suggestions = suggestions) }
+                    }
                 }
             }
         }
@@ -521,12 +574,27 @@ class SonoraViewModel(
         }
         exploreSearchJob = viewModelScope.launch {
             val filter = _exploreUiState.value.selectedFilter
-            val result = when (activeSource) {
-                ExploreSource.YouTubeMusic -> repository.searchYouTubeMusic(query, filter)
-                is ExploreSource.ExtensionProvider ->
-                    repository.searchExtensionCatalog(activeSource.extensionId, query, filter)
+            val timedResult = runCatching {
+                withTimeoutOrNull(14_000L) {
+                    when (activeSource) {
+                        ExploreSource.YouTubeMusic -> repository.searchYouTubeMusic(query, filter)
+                        is ExploreSource.ExtensionProvider ->
+                            repository.searchExtensionCatalog(activeSource.extensionId, query, filter)
+                    }
+                }
+            }.getOrElse { Result.failure(it) }
+
+            if (timedResult == null) {
+                _exploreUiState.update {
+                    it.copy(
+                        isSearching = false,
+                        errorMessage = "${activeSource.displayName} timed out. Please try again."
+                    )
+                }
+                return@launch
             }
-            result
+
+            timedResult
                 .onSuccess { tracks ->
                     _exploreUiState.update {
                         it.copy(
@@ -567,6 +635,7 @@ class SonoraViewModel(
                 .ifEmpty { HiResStreamCatalog.curatedHiResStations }
                 .take(10)
             val localSongs = libraryUiState.value.localTracks.take(10)
+            val previousShelves = _mainHubUiState.value.shelves.associateBy { it.platformId }
 
             // Seed immediate placeholders for remote platforms + instant local/radio shelves
             val initialShelves = buildList {
@@ -576,8 +645,7 @@ class SonoraViewModel(
                         platformName = "YouTube Music",
                         badgeLabel = "Native",
                         subtitle = "Trending & curated picks",
-                        tracks = _mainHubUiState.value.shelves
-                            .firstOrNull { it.platformId == "youtube_music" }?.tracks.orEmpty(),
+                        tracks = previousShelves["youtube_music"]?.tracks.orEmpty(),
                         isLoading = true
                     )
                 )
@@ -588,8 +656,7 @@ class SonoraViewModel(
                             platformName = ext.name,
                             badgeLabel = if (ext.manifest.isMetadataOnly) "ISRC" else "Direct",
                             subtitle = "Highlights from ${ext.name}",
-                            tracks = _mainHubUiState.value.shelves
-                                .firstOrNull { it.platformId == ext.id }?.tracks.orEmpty(),
+                            tracks = previousShelves[ext.id]?.tracks.orEmpty(),
                             isLoading = true
                         )
                     )
@@ -634,108 +701,124 @@ class SonoraViewModel(
                 "ambient cinema"
             )
 
-            val fetchedRemoteShelves = coroutineScope {
-                val ytDeferred = async {
-                    val featured = repository.getExploreFeatured()
-                    val tracks = featured.getOrNull().orEmpty().ifEmpty {
-                        repository.searchYouTubeMusic("trending hits", SearchFilter.SONGS)
-                            .getOrNull().orEmpty()
+            fun updateShelfProgressively(updatedShelf: PlatformShowcaseShelf) {
+                _mainHubUiState.update { current ->
+                    val otherSignatures = current.shelves
+                        .filter { it.platformId != updatedShelf.platformId }
+                        .flatMap { it.tracks }
+                        .map { "${it.title.lowercase().trim()}|${it.artist.lowercase().trim()}" }
+                        .toHashSet()
+                    val distinctTracks = updatedShelf.tracks.filter { track ->
+                        val sig = "${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"
+                        sig !in otherSignatures
                     }
-                    PlatformShowcaseShelf(
-                        platformId = "youtube_music",
-                        platformName = "YouTube Music",
-                        badgeLabel = "Native",
-                        subtitle = "Trending & curated picks",
-                        tracks = tracks.take(12),
-                        isLoading = false,
-                        errorMessage = if (tracks.isEmpty()) featured.exceptionOrNull()?.localizedMessage else null
-                    )
+                    val finalTracks = if (distinctTracks.size >= 2) distinctTracks else updatedShelf.tracks
+                    val finalShelf = updatedShelf.copy(tracks = finalTracks)
+                    val replaced = current.shelves.map { existing ->
+                        if (existing.platformId == finalShelf.platformId) finalShelf else existing
+                    }
+                    current.copy(shelves = replaced)
                 }
+            }
 
-                val extDeferreds = enabledExtensions.mapIndexed { idx, ext ->
-                    async {
-                        val seedQuery = distinctDiscoveryQueries[idx % distinctDiscoveryQueries.size]
-                        val featuredRes = repository.getExtensionFeatured(ext.id)
-                        val featuredTracks = featuredRes.getOrNull().orEmpty()
-                        val resolvedTracks = if (featuredTracks.size >= 4) {
-                            featuredTracks
-                        } else {
-                            val searchTracks = repository.searchExtensionCatalog(
-                                ext.id,
-                                seedQuery,
-                                SearchFilter.SONGS
-                            ).getOrNull().orEmpty()
-                            (featuredTracks + searchTracks).distinctBy { it.id }
-                        }
-                        PlatformShowcaseShelf(
-                            platformId = ext.id,
-                            platformName = ext.name,
-                            badgeLabel = if (ext.manifest.isMetadataOnly) "ISRC" else "Direct",
-                            subtitle = "Fresh picks from ${ext.name}",
-                            tracks = resolvedTracks.take(12),
-                            isLoading = false,
-                            errorMessage = if (resolvedTracks.isEmpty()) {
-                                featuredRes.exceptionOrNull()?.localizedMessage
-                                    ?: "No tracks returned from ${ext.name}"
-                            } else {
-                                null
+            try {
+                supervisorScope {
+                    // 1. YouTube Music shelf — loads independently with a hard timeout
+                    launch(Dispatchers.IO) {
+                        var errorMsg: String? = null
+                        val tracks = runCatching {
+                            withTimeoutOrNull(12_000L) {
+                                val featured = repository.getExploreFeatured()
+                                val primary = featured.getOrNull().orEmpty()
+                                if (primary.isNotEmpty()) {
+                                    primary
+                                } else {
+                                    errorMsg = featured.exceptionOrNull()?.localizedMessage
+                                    repository.searchYouTubeMusic(
+                                        query = "trending hits",
+                                        filter = SearchFilter.SONGS,
+                                        saveHistory = false
+                                    ).getOrNull().orEmpty()
+                                }
                             }
+                        }.onFailure { err ->
+                            errorMsg = err.localizedMessage
+                        }.getOrNull()
+
+                        val resolvedTracks = tracks.orEmpty()
+                        val finalError = when {
+                            resolvedTracks.isNotEmpty() -> null
+                            tracks == null && errorMsg == null -> "YouTube Music took too long to respond. Tap Retry."
+                            else -> errorMsg ?: "Could not load YouTube Music picks right now."
+                        }
+                        updateShelfProgressively(
+                            PlatformShowcaseShelf(
+                                platformId = "youtube_music",
+                                platformName = "YouTube Music",
+                                badgeLabel = "Native",
+                                subtitle = "Trending & curated picks",
+                                tracks = resolvedTracks.take(12),
+                                isLoading = false,
+                                errorMessage = finalError
+                            )
                         )
                     }
+
+                    // 2. Enabled .sflx extension shelves — each isolated with its own timeout & error guard
+                    enabledExtensions.forEachIndexed { idx, ext ->
+                        launch(Dispatchers.IO) {
+                            val seedQuery = distinctDiscoveryQueries[idx % distinctDiscoveryQueries.size]
+                            var errorMsg: String? = null
+                            val tracks = runCatching {
+                                withTimeoutOrNull(12_000L) {
+                                    val featuredRes = repository.getExtensionFeatured(ext.id)
+                                    val featuredTracks = featuredRes.getOrNull().orEmpty()
+                                    if (featuredTracks.size >= 4) {
+                                        featuredTracks
+                                    } else {
+                                        errorMsg = featuredRes.exceptionOrNull()?.localizedMessage
+                                        val searchTracks = repository.searchExtensionCatalog(
+                                            extensionId = ext.id,
+                                            query = seedQuery,
+                                            filter = SearchFilter.SONGS,
+                                            saveHistory = false
+                                        ).getOrNull().orEmpty()
+                                        (featuredTracks + searchTracks).distinctBy { it.id }
+                                    }
+                                }
+                            }.onFailure { err ->
+                                errorMsg = err.localizedMessage
+                            }.getOrNull()
+
+                            val resolvedTracks = tracks.orEmpty()
+                            val finalError = when {
+                                resolvedTracks.isNotEmpty() -> null
+                                tracks == null && errorMsg == null -> "${ext.name} timed out. Tap Retry."
+                                else -> errorMsg ?: "No tracks returned from ${ext.name}."
+                            }
+                            updateShelfProgressively(
+                                PlatformShowcaseShelf(
+                                    platformId = ext.id,
+                                    platformName = ext.name,
+                                    badgeLabel = if (ext.manifest.isMetadataOnly) "ISRC" else "Direct",
+                                    subtitle = "Fresh picks from ${ext.name}",
+                                    tracks = resolvedTracks.take(12),
+                                    isLoading = false,
+                                    errorMessage = finalError
+                                )
+                            )
+                        }
+                    }
                 }
-
-                listOf(ytDeferred.await()) + extDeferreds.awaitAll()
-            }
-
-            // Deduplicate titles across streaming platforms so every shelf highlights distinct songs
-            val seenSignatures = HashSet<String>()
-            val deduplicatedRemote = fetchedRemoteShelves.map { shelf ->
-                val unique = shelf.tracks.filter { track ->
-                    val sig = "${track.title.lowercase().trim()}|${track.artist.lowercase().trim()}"
-                    seenSignatures.add(sig)
-                }
-                val finalTracks = if (unique.size >= 2) unique else shelf.tracks
-                shelf.copy(tracks = finalTracks)
-            }
-
-            val latestRadio = libraryUiState.value.directStreamTracks
-                .ifEmpty { HiResStreamCatalog.curatedHiResStations }
-                .take(10)
-            val latestLocal = libraryUiState.value.localTracks.take(10)
-
-            val completeShelves = buildList {
-                addAll(deduplicatedRemote)
-                if (latestRadio.isNotEmpty()) {
-                    add(
-                        PlatformShowcaseShelf(
-                            platformId = "live_radio",
-                            platformName = "Live Hi-Res Radio",
-                            badgeLabel = "Radio",
-                            subtitle = "Lossless live broadcasts",
-                            tracks = latestRadio,
-                            isLoading = false
-                        )
+            } finally {
+                _mainHubUiState.update { state ->
+                    state.copy(
+                        shelves = state.shelves.map { if (it.isLoading) it.copy(isLoading = false) else it },
+                        isRefreshing = false,
+                        hasLoadedOnce = true
                     )
                 }
-                if (latestLocal.isNotEmpty()) {
-                    add(
-                        PlatformShowcaseShelf(
-                            platformId = "local_device",
-                            platformName = "Local Device Library",
-                            badgeLabel = "Offline",
-                            subtitle = "On-device FLAC, MP3 & lossless audio",
-                            tracks = latestLocal,
-                            isLoading = false
-                        )
-                    )
-                }
             }
-
-            _mainHubUiState.value = MainHubUiState(
-                shelves = completeShelves,
-                isRefreshing = false,
-                hasLoadedOnce = true
-            )
         }
     }
 
@@ -985,6 +1068,12 @@ class SonoraViewModel(
     fun moveTrackInPlaylist(playlistId: Long, tracks: List<Track>, fromIndex: Int, toIndex: Int) {
         viewModelScope.launch {
             repository.moveTrackInPlaylist(playlistId, tracks, fromIndex, toIndex)
+        }
+    }
+
+    fun reorderPlaylistTrackIds(playlistId: Long, orderedTrackIds: List<String>) {
+        viewModelScope.launch {
+            repository.reorderPlaylistTrackIds(playlistId, orderedTrackIds)
         }
     }
 

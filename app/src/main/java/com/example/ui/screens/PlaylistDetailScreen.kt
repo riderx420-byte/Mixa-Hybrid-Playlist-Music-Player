@@ -71,6 +71,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,7 @@ import com.example.ui.components.TrackRowItem
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.rememberDragReorderState
+import com.example.ui.components.safeQueueRowKey
 import com.example.ui.components.glass.LiquidGlassPrimaryButton
 import com.example.ui.components.glass.LiquidGlassSecondaryButton
 import com.example.ui.components.glass.LiquidGlassSpec
@@ -130,6 +132,7 @@ fun PlaylistDetailScreen(
     onCreatePlaylistAndAdd: (String, Track) -> Unit,
     onRemoveTrack: (String) -> Unit,
     onMoveTrack: (List<Track>, Int, Int) -> Unit,
+    onCommitTrackOrder: ((List<String>) -> Unit)? = null,
     onRenamePlaylist: (Long, String, String) -> Unit = { _, _, _ -> },
     onDeletePlaylist: (Long) -> Unit = {},
     onAddTracksToQueue: (List<Track>) -> Unit = {},
@@ -153,6 +156,20 @@ fun PlaylistDetailScreen(
     var showTrackPicker by remember { mutableStateOf(false) }
     var reorderMode by remember { mutableStateOf(false) }
     val dragReorderState = rememberDragReorderState()
+    var displayedTracks by remember(playlist?.id) { mutableStateOf(playlist?.tracks.orEmpty()) }
+    var pendingDragCommit by remember(playlist?.id) { mutableStateOf(false) }
+    LaunchedEffect(playlist?.tracks, dragReorderState.isActivelyDragging) {
+        if (!dragReorderState.isActivelyDragging && !pendingDragCommit) {
+            displayedTracks = playlist?.tracks.orEmpty()
+        }
+    }
+    LaunchedEffect(playlist?.tracks) {
+        if (pendingDragCommit && playlist != null &&
+            playlist.tracks.map { it.id } == displayedTracks.map { it.id }
+        ) {
+            pendingDragCommit = false
+        }
+    }
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -350,7 +367,7 @@ fun PlaylistDetailScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (playlist.tracks.isEmpty()) {
+        if (displayedTracks.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -383,15 +400,16 @@ fun PlaylistDetailScreen(
                 contentPadding = PaddingValues(bottom = 210.dp)
             ) {
                 itemsIndexed(
-                    items = playlist.tracks,
-                    key = { _, t -> t.id },
+                    items = displayedTracks,
+                    key = { idx, t -> safeQueueRowKey(displayedTracks, idx, t) },
                     contentType = { _, _ -> "playlist_track" }
                 ) { index, track ->
+                    val rowKey = safeQueueRowKey(displayedTracks, index, track)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .dragReorderItem(key = track.id, state = dragReorderState)
+                            .dragReorderItem(key = rowKey, state = dragReorderState)
                     ) {
                         AnimatedVisibility(
                             visible = reorderMode,
@@ -399,12 +417,29 @@ fun PlaylistDetailScreen(
                             exit = fadeOut() + shrinkHorizontally()
                         ) {
                             DragReorderHandleBadge(
-                                key = track.id,
+                                key = rowKey,
                                 index = index,
-                                itemCount = playlist.tracks.size,
+                                itemCount = displayedTracks.size,
                                 state = dragReorderState,
                                 onMove = { from, to ->
-                                    onMoveTrack(playlist.tracks, from, to)
+                                    if (from in displayedTracks.indices && to in displayedTracks.indices && from != to) {
+                                        val updated = displayedTracks.toMutableList()
+                                        val moved = updated.removeAt(from)
+                                        updated.add(to, moved)
+                                        displayedTracks = updated
+                                        pendingDragCommit = true
+                                    }
+                                },
+                                onDragFinished = {
+                                    if (pendingDragCommit) {
+                                        val orderedIds = displayedTracks.map { it.id }
+                                        if (onCommitTrackOrder != null) {
+                                            onCommitTrackOrder(orderedIds)
+                                        } else if (displayedTracks.size >= 2) {
+                                            onMoveTrack(displayedTracks, 0, 0)
+                                        }
+                                        pendingDragCommit = false
+                                    }
                                 },
                                 tag = "playlist_drag_handle_$index",
                                 modifier = Modifier.padding(end = 8.dp)
@@ -416,7 +451,7 @@ fun PlaylistDetailScreen(
                             isCurrent = playbackState.currentTrack?.id == track.id,
                             isPlaying = playbackState.isPlaying,
                             isFavorite = track.id in favoriteIds || track.isFavorite,
-                            onClick = { onPlayTracks(playlist.tracks, index) },
+                            onClick = { onPlayTracks(displayedTracks, index) },
                             onToggleFavorite = { onToggleFavorite(track) },
                             onPlayNext = { onPlayNext(track) },
                             onAddToQueue = { onAddToQueue(track) },

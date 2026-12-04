@@ -88,6 +88,13 @@ interface SonoraDao {
     @Query("UPDATE playlist_tracks SET position = :position WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun updateTrackPosition(playlistId: Long, trackId: String, position: Int)
 
+    @Transaction
+    suspend fun replacePlaylistTrackPositions(playlistId: Long, orderedTrackIds: List<String>) {
+        orderedTrackIds.forEachIndexed { index, trackId ->
+            updateTrackPosition(playlistId, trackId, index)
+        }
+    }
+
     @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 12")
     fun observeSearchHistory(): Flow<List<SearchHistoryEntity>>
 

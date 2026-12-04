@@ -61,6 +61,7 @@ import com.example.ui.components.SourceFormatBadge
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberDragReorderState
+import com.example.ui.components.safeQueueRowKey
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
@@ -212,14 +213,10 @@ fun QueueBottomSheet(
             ) {
                 itemsIndexed(
                     items = playbackState.queue,
-                    key = { index, track ->
-                        val occurrence = playbackState.queue.subList(0, index).count { it.id == track.id }
-                        "${track.id}#$occurrence"
-                    },
+                    key = { index, track -> safeQueueRowKey(playbackState.queue, index, track) },
                     contentType = { _, _ -> "queue_row" }
                 ) { index, track ->
-                    val occurrence = playbackState.queue.subList(0, index).count { it.id == track.id }
-                    val rowKey = "${track.id}#$occurrence"
+                    val rowKey = safeQueueRowKey(playbackState.queue, index, track)
                     val isCurrent = index == playbackState.currentIndex
                     Row(
                         modifier = Modifier

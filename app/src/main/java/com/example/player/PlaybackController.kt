@@ -338,7 +338,9 @@ class PlaybackController(
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         val controller = mediaController ?: return
-        if (fromIndex in 0 until controller.mediaItemCount && toIndex in 0 until controller.mediaItemCount) {
+        val count = controller.mediaItemCount
+        if (fromIndex == toIndex || fromIndex !in 0 until count || toIndex !in 0 until count) return
+        runCatching {
             controller.moveMediaItem(fromIndex, toIndex)
             syncFromPlayer(controller)
         }
@@ -347,8 +349,10 @@ class PlaybackController(
     fun removeQueueItem(index: Int) {
         val controller = mediaController ?: return
         if (index in 0 until controller.mediaItemCount) {
-            controller.removeMediaItem(index)
-            syncFromPlayer(controller)
+            runCatching {
+                controller.removeMediaItem(index)
+                syncFromPlayer(controller)
+            }
         }
     }
 

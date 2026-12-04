@@ -303,17 +303,24 @@ class MusicRepository(
     }
 
     suspend fun moveTrackInPlaylist(playlistId: Long, orderedTracks: List<Track>, fromIndex: Int, toIndex: Int) {
-        if (fromIndex !in orderedTracks.indices || toIndex !in orderedTracks.indices) return
+        if (fromIndex !in orderedTracks.indices || toIndex !in orderedTracks.indices || fromIndex == toIndex) return
         val mutable = orderedTracks.toMutableList()
         val moved = mutable.removeAt(fromIndex)
         mutable.add(toIndex, moved)
-        mutable.forEachIndexed { index, track ->
-            dao.updateTrackPosition(playlistId, track.id, index)
-        }
+        dao.replacePlaylistTrackPositions(playlistId, mutable.map { it.id })
     }
 
-    suspend fun searchYouTubeMusic(query: String, filter: SearchFilter): Result<List<Track>> {
-        if (query.isNotBlank()) {
+    suspend fun reorderPlaylistTrackIds(playlistId: Long, orderedTrackIds: List<String>) {
+        if (orderedTrackIds.isEmpty()) return
+        dao.replacePlaylistTrackPositions(playlistId, orderedTrackIds)
+    }
+
+    suspend fun searchYouTubeMusic(
+        query: String,
+        filter: SearchFilter,
+        saveHistory: Boolean = true
+    ): Result<List<Track>> {
+        if (saveHistory && query.isNotBlank()) {
             dao.insertSearchHistory(SearchHistoryEntity(query = query.trim()))
         }
         return innerTubeClient.search(query, filter)
@@ -440,9 +447,10 @@ class MusicRepository(
     suspend fun searchExtensionCatalog(
         extensionId: String,
         query: String,
-        filter: SearchFilter
+        filter: SearchFilter,
+        saveHistory: Boolean = true
     ): Result<List<Track>> {
-        if (query.isNotBlank()) {
+        if (saveHistory && query.isNotBlank()) {
             dao.insertSearchHistory(SearchHistoryEntity(query = query.trim()))
         }
         val router = isrcCrossMatchRouter

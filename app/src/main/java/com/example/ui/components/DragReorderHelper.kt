@@ -31,8 +31,22 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.domain.model.Track
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHaptics
+
+/**
+ * Computes a collision-free, bounds-safe LazyColumn key for a queue item that stays stable
+ * across drag swaps even if the queue contains duplicate track IDs.
+ */
+fun safeQueueRowKey(queue: List<Track>, index: Int, track: Track): String {
+    val safeEnd = index.coerceIn(0, queue.size)
+    var occurrence = 0
+    for (i in 0 until safeEnd) {
+        if (queue[i].id == track.id) occurrence++
+    }
+    return "${track.id}#$occurrence"
+}
 
 /**
  * Shared state for tactile vertical drag-to-reorder lists (playlists, queue sheets, Up Next).
@@ -51,6 +65,9 @@ class DragReorderState {
 
     var itemHeightPx by mutableFloatStateOf(168f)
         internal set
+
+    val isActivelyDragging: Boolean
+        get() = draggingKey != null
 
     fun isDragging(key: Any): Boolean = draggingKey == key
 
@@ -86,50 +103,68 @@ fun Modifier.dragReorderItem(
     }
 
 /**
- * Attaches vertical drag-to-reorder gesture handling directly onto a row's drag handle.
+ * Attaches crash-safe vertical drag-to-reorder gesture handling directly onto a row's drag handle.
  */
 fun Modifier.dragReorderHandle(
     key: Any,
     index: Int,
     itemCount: Int,
     state: DragReorderState,
-    onMove: (fromIndex: Int, toIndex: Int) -> Unit
+    onMove: (fromIndex: Int, toIndex: Int) -> Unit,
+    onDragFinished: () -> Unit = {}
 ): Modifier = composed {
     val view = LocalView.current
     val latestIndex by rememberUpdatedState(index)
     val latestCount by rememberUpdatedState(itemCount)
     val latestOnMove by rememberUpdatedState(onMove)
+    val latestOnDragFinished by rememberUpdatedState(onDragFinished)
 
     pointerInput(key) {
         detectDragGestures(
             onDragStart = {
+                val count = latestCount
+                val startIdx = latestIndex
+                if (count <= 1 || startIdx !in 0 until count) return@detectDragGestures
                 state.draggingKey = key
-                state.draggingIndex = latestIndex
+                state.draggingIndex = startIdx
                 state.dragOffsetY = 0f
                 MixaHaptics.gestureStart(view)
             },
             onDragEnd = {
-                state.reset()
-                MixaHaptics.gestureEnd(view)
+                if (state.draggingKey == key) {
+                    state.reset()
+                    MixaHaptics.gestureEnd(view)
+                    runCatching { latestOnDragFinished() }
+                }
             },
             onDragCancel = {
-                state.reset()
+                if (state.draggingKey == key) {
+                    state.reset()
+                    runCatching { latestOnDragFinished() }
+                }
             },
             onDrag = { change, dragAmount ->
                 change.consume()
                 if (state.draggingKey != key) return@detectDragGestures
+                val count = latestCount
+                if (count <= 1) {
+                    state.reset()
+                    return@detectDragGestures
+                }
                 state.dragOffsetY += dragAmount.y
                 val stepPx = (state.itemHeightPx * 0.72f).coerceAtLeast(72f)
-                val currentIdx = state.draggingIndex
-                if (state.dragOffsetY > stepPx && currentIdx in 0 until (latestCount - 1)) {
+                val currentIdx = state.draggingIndex.coerceIn(0, count - 1)
+                state.draggingIndex = currentIdx
+
+                if (state.dragOffsetY > stepPx && currentIdx < count - 1) {
                     val nextIdx = currentIdx + 1
-                    latestOnMove(currentIdx, nextIdx)
+                    runCatching { latestOnMove(currentIdx, nextIdx) }
                     state.draggingIndex = nextIdx
                     state.dragOffsetY -= stepPx
                     MixaHaptics.tick(view)
                 } else if (state.dragOffsetY < -stepPx && currentIdx > 0) {
                     val prevIdx = currentIdx - 1
-                    latestOnMove(currentIdx, prevIdx)
+                    runCatching { latestOnMove(currentIdx, prevIdx) }
                     state.draggingIndex = prevIdx
                     state.dragOffsetY += stepPx
                     MixaHaptics.tick(view)
@@ -150,6 +185,7 @@ fun DragReorderHandleBadge(
     state: DragReorderState,
     onMove: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
+    onDragFinished: () -> Unit = {},
     tint: Color? = null,
     tag: String = "drag_reorder_handle_$index"
 ) {
@@ -181,7 +217,8 @@ fun DragReorderHandleBadge(
                 index = index,
                 itemCount = itemCount,
                 state = state,
-                onMove = onMove
+                onMove = onMove,
+                onDragFinished = onDragFinished
             )
             .testTag(tag),
         contentAlignment = Alignment.Center

@@ -26,12 +26,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Radio
@@ -151,13 +149,6 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                 tag = "nav_library"
             ),
             TopLevelDestination(
-                route = ExploreRoute,
-                labelRes = R.string.nav_explore,
-                selectedIcon = Icons.Rounded.Explore,
-                unselectedIcon = Icons.Outlined.Explore,
-                tag = "nav_explore"
-            ),
-            TopLevelDestination(
                 route = RadioRoute,
                 labelRes = R.string.nav_radio,
                 selectedIcon = Icons.Rounded.Radio,
@@ -202,9 +193,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
     }
     val selectedTabIndex = topDestinations.indexOfFirst { dest ->
         when (dest.route) {
-            is MainRoute -> currentDestination?.hasRoute<MainRoute>() == true
+            is MainRoute -> currentDestination?.hasRoute<MainRoute>() == true ||
+                currentDestination?.hasRoute<ExploreRoute>() == true
             is LibraryRoute -> currentDestination?.hasRoute<LibraryRoute>() == true
-            is ExploreRoute -> currentDestination?.hasRoute<ExploreRoute>() == true
             is RadioRoute -> currentDestination?.hasRoute<RadioRoute>() == true
             is PlaylistsRoute -> currentDestination?.hasRoute<PlaylistsRoute>() == true ||
                 currentDestination?.hasRoute<PlaylistDetailRoute>() == true
@@ -255,10 +246,19 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                             }
                             MainScreen(
                                 uiState = mainHubState,
+                                exploreState = exploreState,
+                                searchHistory = searchHistory,
                                 playbackState = playbackState,
                                 favoriteIds = favoriteIds,
                                 playlists = playlists,
+                                isYoutubeSignedIn = userSettings.isYoutubeSignedIn,
                                 hasInstalledExtensions = installedExtensions.any { it.isEnabled },
+                                onQueryChanged = viewModel::onSearchQueryChanged,
+                                onSubmitSearch = viewModel::submitSearch,
+                                onSelectFilter = viewModel::selectSearchFilter,
+                                onSelectSource = viewModel::selectExploreSource,
+                                onDeleteHistoryItem = viewModel::deleteSearchHistoryItem,
+                                onClearHistory = viewModel::clearSearchHistory,
                                 onRefreshAll = viewModel::loadMainPlatformShelves,
                                 onPlayTrackList = viewModel::playTrackList,
                                 onToggleFavorite = viewModel::toggleFavorite,
@@ -414,6 +414,9 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                 },
                                 onMoveTrack = { tracks, from, to ->
                                     viewModel.moveTrackInPlaylist(route.playlistId, tracks, from, to)
+                                },
+                                onCommitTrackOrder = { orderedIds ->
+                                    viewModel.reorderPlaylistTrackIds(route.playlistId, orderedIds)
                                 },
                                 onRenamePlaylist = viewModel::renamePlaylist,
                                 onDeletePlaylist = viewModel::deletePlaylist,

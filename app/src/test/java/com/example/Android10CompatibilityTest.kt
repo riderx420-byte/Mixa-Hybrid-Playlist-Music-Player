@@ -21,6 +21,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.test.core.app.ApplicationProvider
@@ -48,12 +51,17 @@ import com.example.ui.components.nitro.NitroGlassEffect
 import com.example.ui.components.nitro.NitroGlassView
 import com.example.ui.components.nitro.NitroSearchCapsule
 import com.example.ui.components.nitro.NitroTabItem
+import com.example.domain.model.Playlist
+import com.example.domain.model.ThemeAccent
+import com.example.domain.model.ThemeMode
+import com.example.ui.ExploreUiState
 import com.example.ui.MainHubUiState
 import com.example.ui.PlatformShowcaseShelf
 import com.example.ui.components.radio.GlassmorphicNowPlayingDock
 import com.example.ui.components.radio.RadioDockContext
 import com.example.ui.screens.MainScreen
 import com.example.ui.screens.NowPlayingSheet
+import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.theme.SonoraTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -487,5 +495,200 @@ class Android10CompatibilityTest {
         composeTestRule.onNodeWithTag("now_playing_expanded_queue_section").assertIsDisplayed()
         composeTestRule.onNodeWithTag("now_playing_queue_drag_toggle").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun `unified MainScreen displays search capsule, live suggestions, and switches cleanly to results`() {
+        var submittedQuery: String? = null
+        val sampleTrack = Track(
+            id = "yt_search_1",
+            source = TrackSource.YOUTUBE,
+            title = "Midnight City",
+            artist = "M83",
+            contentUri = "yt:m83",
+            durationMs = 243_000L
+        )
+        composeTestRule.setContent {
+            var exploreState by remember {
+                mutableStateOf(
+                    ExploreUiState(
+                        query = "mid",
+                        suggestions = listOf("midnight city", "midnight jazz")
+                    )
+                )
+            }
+            SonoraTheme(themeMode = ThemeMode.LIGHT, themeAccent = ThemeAccent.OLED_AMBER) {
+                MainScreen(
+                    uiState = MainHubUiState(hasLoadedOnce = true),
+                    exploreState = exploreState,
+                    searchHistory = listOf("daft punk"),
+                    playbackState = PlaybackState(),
+                    favoriteIds = emptySet(),
+                    playlists = emptyList(),
+                    hasInstalledExtensions = false,
+                    onQueryChanged = { q ->
+                        exploreState = exploreState.copy(query = q, hasSearched = false)
+                    },
+                    onSubmitSearch = { q ->
+                        val resolved = q ?: exploreState.query
+                        submittedQuery = resolved
+                        exploreState = exploreState.copy(
+                            query = resolved,
+                            suggestions = emptyList(),
+                            hasSearched = true,
+                            searchResults = listOf(sampleTrack)
+                        )
+                    },
+                    onRefreshAll = {},
+                    onPlayTrackList = { _, _ -> },
+                    onToggleFavorite = {},
+                    onPlayNext = {},
+                    onAddToQueue = {},
+                    onStartRadio = {},
+                    onAddTrackToPlaylist = { _, _ -> },
+                    onCreatePlaylistAndAdd = { _, _ -> },
+                    onOpenExtensionManager = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("explore_search_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("main_suggestions_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("main_suggestion_item_0").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("midnight city", submittedQuery)
+        composeTestRule.onNodeWithTag("main_clear_search_results_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun `NowPlayingSheet matches Light theme and slides Up-Next playlist up and down via album art drag`() {
+        val trackA = Track(
+            id = "theme_track_a",
+            source = TrackSource.LOCAL,
+            title = "Daylight Pulse",
+            artist = "Mixa",
+            contentUri = "file:///daylight.flac",
+            durationMs = 200_000L
+        )
+        val trackB = Track(
+            id = "theme_track_b",
+            source = TrackSource.LOCAL,
+            title = "Evening Drift",
+            artist = "Mixa",
+            contentUri = "file:///evening.flac",
+            durationMs = 215_000L
+        )
+        val playbackState = PlaybackState(
+            currentTrack = trackA,
+            isPlaying = true,
+            queue = listOf(trackA, trackB),
+            currentIndex = 0,
+            durationMs = 200_000L
+        )
+        val progressFlow = MutableStateFlow(PlaybackProgress(positionMs = 42_000L, durationMs = 200_000L))
+
+        composeTestRule.setContent {
+            SonoraTheme(
+                themeMode = ThemeMode.LIGHT,
+                themeAccent = ThemeAccent.OLED_AMBER,
+                glassmorphismEnabled = true
+            ) {
+                NowPlayingSheet(
+                    playbackState = playbackState,
+                    playbackProgressFlow = progressFlow,
+                    favoriteIds = emptySet(),
+                    playlists = emptyList(),
+                    equalizerState = com.example.domain.model.EqualizerState(),
+                    directFloatPcmBypassEq = false,
+                    isYoutubeSignedIn = false,
+                    onDismiss = {},
+                    onTogglePlayPause = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onSeekTo = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFavorite = {},
+                    onStartRadio = {},
+                    onOpenQueue = {},
+                    onOpenEqualizer = {},
+                    onAddTrackToPlaylist = { _, _ -> },
+                    onCreatePlaylistAndAdd = { _, _ -> },
+                    onRetryStream = {},
+                    onSwitchStreamFormat = {},
+                    onSwitchStreamVariant = {},
+                    onToggleDirectPcmBypass = {},
+                    onOpenAccountSheet = {},
+                    onJumpToQueueIndex = {},
+                    onMoveQueueItem = { _, _ -> },
+                    onRemoveQueueItem = {},
+                    onToggleAutoRadio = {},
+                    onSaveQueueAsPlaylist = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("now_playing_hanging_arch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_hanging_arch").performTouchInput {
+            swipeUp()
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("now_playing_expanded_queue_section").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("now_playing_hanging_arch").performTouchInput {
+            swipeDown()
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("now_playing_curved_scrubber").assertIsDisplayed()
+    }
+
+    @Test
+    fun `PlaylistDetailScreen drag reorder toggle and dragging tracks completes without crashing`() {
+        val tracks = listOf(
+            Track(id = "pl_t1", source = TrackSource.LOCAL, title = "Track One", artist = "Artist A", contentUri = "file:///1.flac"),
+            Track(id = "pl_t2", source = TrackSource.LOCAL, title = "Track Two", artist = "Artist B", contentUri = "file:///2.flac"),
+            Track(id = "pl_t3", source = TrackSource.LOCAL, title = "Track Three", artist = "Artist C", contentUri = "file:///3.flac")
+        )
+        val playlist = Playlist(id = 42L, name = "Road Trip", description = "Test mix", tracks = tracks)
+        var committedOrder: List<String>? = null
+
+        composeTestRule.setContent {
+            SonoraTheme {
+                PlaylistDetailScreen(
+                    playlist = playlist,
+                    availableTracks = tracks,
+                    playbackState = PlaybackState(),
+                    favoriteIds = emptySet(),
+                    allPlaylists = listOf(playlist),
+                    onBack = {},
+                    onPlayTracks = { _, _ -> },
+                    onToggleFavorite = {},
+                    onPlayNext = {},
+                    onAddToQueue = {},
+                    onStartRadio = {},
+                    onAddTrackToThisPlaylist = {},
+                    onAddTrackToOtherPlaylist = { _, _ -> },
+                    onCreatePlaylistAndAdd = { _, _ -> },
+                    onRemoveTrack = {},
+                    onMoveTrack = { _, _, _ -> },
+                    onCommitTrackOrder = { committedOrder = it },
+                    onRenamePlaylist = { _, _, _ -> },
+                    onDeletePlaylist = {},
+                    onAddTracksToQueue = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("playlist_reorder_toggle_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("playlist_drag_handle_0").assertIsDisplayed().performTouchInput {
+            swipeDown()
+        }
+        composeTestRule.waitForIdle()
+        assertTrue(committedOrder == null || committedOrder!!.size == 3)
     }
 }

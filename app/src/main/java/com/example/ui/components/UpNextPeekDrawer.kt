@@ -452,13 +452,9 @@ fun UpNextPeekOverlay(
                 ) {
                     itemsIndexed(
                         items = queue,
-                        key = { index, track ->
-                            val occurrence = queue.subList(0, index).count { it.id == track.id }
-                            "${track.id}#$occurrence"
-                        }
+                        key = { index, track -> safeQueueRowKey(queue, index, track) }
                     ) { index, track ->
-                        val occurrence = queue.subList(0, index).count { it.id == track.id }
-                        val rowKey = "${track.id}#$occurrence"
+                        val rowKey = safeQueueRowKey(queue, index, track)
                         val isCurrent = index == playbackState.currentIndex
                         val itemBg = when {
                             isCurrent && tokens.isDark -> WaveformTealPlayed.copy(alpha = 0.14f)

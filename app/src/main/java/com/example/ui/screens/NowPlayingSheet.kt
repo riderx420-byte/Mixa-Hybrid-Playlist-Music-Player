@@ -15,12 +15,13 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -147,8 +148,8 @@ import com.example.ui.components.StreamQualitySwitcherSheet
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.formatDurationMs
-import com.example.ui.components.rememberArtworkMeshColors
 import com.example.ui.components.rememberDragReorderState
+import com.example.ui.components.safeQueueRowKey
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
@@ -157,15 +158,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
-
-private val CharcoalBaseDark = Color(0xFF141413)
-private val CharcoalElevatedDark = Color(0xFF1C1B18)
-private val WarmAmberSignature = Color(0xFFF2B705)
-private val WarmMutedGray = Color(0xFFA19E95)
 
 @Composable
 fun NowPlayingSheet(
@@ -221,54 +218,22 @@ fun NowPlayingSheet(
 
     val tokens = LocalSonoraTokens.current
     val glassEnabled = tokens.glassmorphismEnabled
+    val colorScheme = MaterialTheme.colorScheme
     val view = LocalView.current
     val track = playbackState.currentTrack
 
-    // Dynamically extract album art accent while keeping warm amber (#F2B705) signature vitality
-    val meshColors = rememberArtworkMeshColors(
-        artworkUri = track?.artworkUri,
-        fallbackPrimary = WarmAmberSignature,
-        fallbackSecondary = Color(0xFFD49234)
-    )
-    val targetAccent = remember(track?.artworkUri, meshColors.primaryGlow) {
-        if (track?.artworkUri.isNullOrBlank()) {
-            WarmAmberSignature
-        } else {
-            val lum = meshColors.primaryGlow.luminance()
-            if (lum < 0.14f) {
-                lerp(meshColors.primaryGlow, WarmAmberSignature, 0.72f)
-            } else {
-                lerp(meshColors.primaryGlow, WarmAmberSignature, 0.30f)
-            }
-        }
-    }
+    // Match the active app theme's palette (accent, light/dark/AMOLED mode, dynamic color, & Simple Palette)
     val activeAccent by animateColorAsState(
-        targetValue = targetAccent,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        targetValue = colorScheme.primary,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "now_playing_organic_accent"
     )
-
-    val baseBg = if (!glassEnabled && !tokens.isDark) {
-        MaterialTheme.colorScheme.background
-    } else {
-        CharcoalBaseDark
-    }
-    val elevatedWaveColor = if (!glassEnabled && !tokens.isDark) {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    } else {
-        CharcoalElevatedDark
-    }
-    val onCanvasPrimary = if (!glassEnabled && !tokens.isDark) {
-        MaterialTheme.colorScheme.onBackground
-    } else {
-        Color.White
-    }
-    val onCanvasMuted = if (!glassEnabled && !tokens.isDark) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        WarmMutedGray
-    }
-    val onAccentInk = if (activeAccent.luminance() > 0.42f) Color(0xFF141413) else Color.White
+    val headerAccentDeep = lerp(activeAccent, colorScheme.primaryContainer, 0.24f)
+    val baseBg = colorScheme.background
+    val elevatedWaveColor = colorScheme.surfaceContainerLow
+    val onCanvasPrimary = colorScheme.onBackground
+    val onCanvasMuted = colorScheme.onSurfaceVariant
+    val onAccentInk = if (activeAccent.luminance() > 0.45f) Color(0xFF111214) else colorScheme.onPrimary
 
     val coroutineScope = rememberCoroutineScope()
     val sheetOffsetY = remember { Animatable(0f) }
@@ -425,7 +390,7 @@ fun NowPlayingSheet(
                         brush = Brush.verticalGradient(
                             colors = listOf(
                                 activeAccent,
-                                lerp(activeAccent, Color(0xFFD69A00), 0.14f)
+                                headerAccentDeep
                             ),
                             startY = 0f,
                             endY = leftDropY + h * 0.05f
@@ -511,15 +476,32 @@ fun NowPlayingSheet(
                                 .height(animatedArchHeight + if (isQueueExpanded) 8.dp else (arcRingPadding + 42.dp)),
                             contentAlignment = Alignment.TopCenter
                         ) {
-                            // 1. Hanging Arch Container (flat top edge, full semicircle bottom)
+                            // 1. Curved Arc Scrubber drawn behind the arch (its ring sits OUTSIDE the arch perimeter)
+                            // so touches on the album art go straight to the hanging-arch drag handler!
+                            if (!isQueueExpanded && track != null) {
+                                CurvedArcProgressScrubber(
+                                    positionMs = progress.positionMs,
+                                    durationMs = effectiveDuration,
+                                    isLiveStream = track.isLiveStream,
+                                    archWidth = archWidth,
+                                    archHeight = animatedArchHeight,
+                                    ringPadding = arcRingPadding,
+                                    accentColor = activeAccent,
+                                    thumbHoleColor = baseBg,
+                                    glassEnabled = glassEnabled,
+                                    timestampColor = onCanvasPrimary,
+                                    onSeekTo = onSeekTo,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            // 2. Hanging Arch Container (flat top edge, full semicircle bottom)
                             val archShape = RoundedCornerShape(
                                 topStartPercent = 0,
                                 topEndPercent = 0,
                                 bottomStartPercent = 50,
                                 bottomEndPercent = 50
                             )
-                            var artworkDragX by remember { mutableFloatStateOf(0f) }
-                            var artworkSkipTriggered by remember { mutableStateOf(false) }
 
                             Box(
                                 modifier = Modifier
@@ -532,34 +514,96 @@ fun NowPlayingSheet(
                                         spotColor = Color.Black
                                     )
                                     .clip(archShape)
-                                    .background(Color(0xFF1F1E1A))
-                                    .pointerInput(track?.id) {
-                                        detectHorizontalDragGestures(
+                                    .background(colorScheme.surfaceContainerHigh)
+                                    .pointerInput(track?.id, isQueueExpanded) {
+                                        var totalDragX = 0f
+                                        var totalDragY = 0f
+                                        var axisLocked: Int = 0 // 0=none, 1=horizontal, 2=vertical
+                                        var gestureHandled = false
+                                        detectDragGestures(
                                             onDragStart = {
-                                                artworkDragX = 0f
-                                                artworkSkipTriggered = false
+                                                totalDragX = 0f
+                                                totalDragY = 0f
+                                                axisLocked = 0
+                                                gestureHandled = false
                                                 MixaHaptics.gestureStart(view)
                                             },
-                                            onHorizontalDrag = { _, dragAmount ->
-                                                if (artworkSkipTriggered) return@detectHorizontalDragGestures
-                                                artworkDragX += dragAmount
-                                                if (artworkDragX < -72f) {
-                                                    artworkSkipTriggered = true
-                                                    MixaHaptics.confirm(view)
-                                                    onSkipNext()
-                                                } else if (artworkDragX > 72f) {
-                                                    artworkSkipTriggered = true
-                                                    MixaHaptics.confirm(view)
-                                                    onSkipPrevious()
+                                            onDrag = { change, dragAmount ->
+                                                if (gestureHandled) return@detectDragGestures
+                                                totalDragX += dragAmount.x
+                                                totalDragY += dragAmount.y
+
+                                                if (axisLocked == 0 && (abs(totalDragX) > 12f || abs(totalDragY) > 12f)) {
+                                                    axisLocked = if (abs(totalDragY) >= abs(totalDragX)) 2 else 1
+                                                }
+
+                                                if (axisLocked == 1) {
+                                                    change.consume()
+                                                    if (totalDragX < -64f) {
+                                                        gestureHandled = true
+                                                        MixaHaptics.confirm(view)
+                                                        onSkipNext()
+                                                    } else if (totalDragX > 64f) {
+                                                        gestureHandled = true
+                                                        MixaHaptics.confirm(view)
+                                                        onSkipPrevious()
+                                                    }
+                                                } else if (axisLocked == 2) {
+                                                    change.consume()
+                                                    if (!isQueueExpanded && totalDragY < -44f) {
+                                                        // Drag UP on album art -> slide playlist up from the bottom
+                                                        gestureHandled = true
+                                                        MixaHaptics.confirm(view)
+                                                        isQueueExpanded = true
+                                                    } else if (isQueueExpanded && totalDragY > 44f) {
+                                                        // Pull DOWN on album art -> slide playlist back down to close
+                                                        gestureHandled = true
+                                                        MixaHaptics.tap(view)
+                                                        isQueueExpanded = false
+                                                    } else if (!isQueueExpanded && totalDragY > 0f && !isDismissing) {
+                                                        val nextOffset = (sheetOffsetY.value + dragAmount.y).coerceAtLeast(0f)
+                                                        coroutineScope.launch { sheetOffsetY.snapTo(nextOffset) }
+                                                    }
                                                 }
                                             },
                                             onDragEnd = {
-                                                artworkDragX = 0f
-                                                artworkSkipTriggered = false
+                                                if (!isDismissing && !isQueueExpanded && sheetOffsetY.value > 0f) {
+                                                    val dismissThreshold = containerHeightPx * 0.20f
+                                                    if (sheetOffsetY.value > dismissThreshold) {
+                                                        isDismissing = true
+                                                        MixaHaptics.gestureEnd(view)
+                                                        coroutineScope.launch {
+                                                            sheetOffsetY.animateTo(
+                                                                targetValue = containerHeightPx,
+                                                                animationSpec = tween(175, easing = FastOutSlowInEasing)
+                                                            )
+                                                            onDismiss()
+                                                        }
+                                                    } else {
+                                                        coroutineScope.launch {
+                                                            sheetOffsetY.animateTo(
+                                                                targetValue = 0f,
+                                                                animationSpec = spring(
+                                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                                    stiffness = Spring.StiffnessMedium
+                                                                )
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             },
                                             onDragCancel = {
-                                                artworkDragX = 0f
-                                                artworkSkipTriggered = false
+                                                if (!isDismissing && sheetOffsetY.value > 0f) {
+                                                    coroutineScope.launch {
+                                                        sheetOffsetY.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = spring(
+                                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                                stiffness = Spring.StiffnessMedium
+                                                            )
+                                                        )
+                                                    }
+                                                }
                                             }
                                         )
                                     }
@@ -639,7 +683,7 @@ fun NowPlayingSheet(
                                                 fontSize = if (isQueueExpanded) 11.5.sp else 13.sp,
                                                 fontWeight = FontWeight.Medium
                                             ),
-                                            color = WarmMutedGray,
+                                            color = Color.White.copy(alpha = 0.78f),
                                             textAlign = TextAlign.Center,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -659,23 +703,6 @@ fun NowPlayingSheet(
                                         }
                                     }
                                 }
-                            }
-
-                            // 2. Curved Arc Scrubber directly hugging the bottom semicircle (hides when queue expands)
-                            if (!isQueueExpanded && track != null) {
-                                CurvedArcProgressScrubber(
-                                    positionMs = progress.positionMs,
-                                    durationMs = effectiveDuration,
-                                    isLiveStream = track.isLiveStream,
-                                    archWidth = archWidth,
-                                    archHeight = animatedArchHeight,
-                                    ringPadding = arcRingPadding,
-                                    accentColor = activeAccent,
-                                    glassEnabled = glassEnabled,
-                                    timestampColor = onCanvasPrimary,
-                                    onSeekTo = onSeekTo,
-                                    modifier = Modifier.fillMaxSize()
-                                )
                             }
                         }
 
@@ -861,296 +888,356 @@ fun NowPlayingSheet(
                         }
                     }
 
-                    // Middle Area: Either subtle quick-action pills (normal mode) OR Expandable Up-Next Queue (Image 2 left!)
-                    if (isQueueExpanded) {
-                        val dragState = rememberDragReorderState()
-                        val queue = playbackState.queue
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .testTag("now_playing_expanded_queue_section")
+                    // Middle Area: Slides Up-Next playlist UP from bottom on album-art drag up / queue tap,
+                    // and slides back DOWN cleanly when pulled down or collapsed.
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !isQueueExpanded,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(140)),
+                            modifier = Modifier.align(Alignment.BottomCenter)
                         ) {
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            // Queue Utility Bar: Drag Reorder toggle + Auto-Radio switch + count
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = "UP NEXT · ${queue.size}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        letterSpacing = 1.1.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = activeAccent
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (queue.size > 1) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (queueReorderMode) {
-                                                activeAccent
-                                            } else if (glassEnabled) {
-                                                Color.White.copy(alpha = 0.08f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                if (track != null) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                                    ) {
+                                        NowPlayingMiniChip(
+                                            icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                            label = if (isFavorite) "Saved" else "Favorite",
+                                            highlighted = isFavorite,
+                                            accent = activeAccent,
+                                            glassEnabled = glassEnabled,
+                                            onCanvasPrimary = onCanvasPrimary,
+                                            onCanvasMuted = onCanvasMuted,
+                                            onClick = {
+                                                MixaHaptics.toggle(view, !isFavorite)
+                                                onToggleFavorite(track)
                                             },
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .hapticClickable(kind = MixaHapticKind.TAP) {
-                                                    queueReorderMode = !queueReorderMode
-                                                }
-                                                .testTag("now_playing_queue_drag_toggle")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DragHandle,
-                                                    contentDescription = "Toggle drag reorder",
-                                                    tint = if (queueReorderMode) onAccentInk else onCanvasPrimary,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Text(
-                                                    text = if (queueReorderMode) "Done" else "Reorder",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (queueReorderMode) onAccentInk else onCanvasPrimary
-                                                )
-                                            }
+                                            tag = "now_playing_quick_favorite"
+                                        )
+                                        NowPlayingMiniChip(
+                                            icon = Icons.Rounded.Lyrics,
+                                            label = "Lyrics",
+                                            highlighted = showFloatingLyrics,
+                                            accent = activeAccent,
+                                            glassEnabled = glassEnabled,
+                                            onCanvasPrimary = onCanvasPrimary,
+                                            onCanvasMuted = onCanvasMuted,
+                                            onClick = {
+                                                MixaHaptics.tap(view)
+                                                showFloatingLyrics = !showFloatingLyrics
+                                            },
+                                            tag = "now_playing_quick_lyrics"
+                                        )
+                                        if (playbackState.activeStreamInfo.isNotBlank()) {
+                                            NowPlayingMiniChip(
+                                                icon = Icons.Rounded.Tune,
+                                                label = playbackState.activeStreamInfo.substringBefore("•").trim().take(14),
+                                                highlighted = false,
+                                                accent = activeAccent,
+                                                glassEnabled = glassEnabled,
+                                                onCanvasPrimary = onCanvasPrimary,
+                                                onCanvasMuted = onCanvasMuted,
+                                                onClick = {
+                                                    MixaHaptics.tap(view)
+                                                    showQualitySwitcher = true
+                                                },
+                                                tag = "now_playing_quick_quality"
+                                            )
                                         }
                                     }
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Radio",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = onCanvasMuted
-                                        )
-                                        Switch(
-                                            checked = playbackState.isRadioActive,
-                                            onCheckedChange = { checked ->
-                                                MixaHaptics.toggle(view, checked)
-                                                onToggleAutoRadio(checked)
-                                            },
-                                            colors = SwitchDefaults.colors(
-                                                checkedThumbColor = onAccentInk,
-                                                checkedTrackColor = activeAccent
-                                            ),
-                                            modifier = Modifier.testTag("up_next_auto_radio_switch")
-                                        )
-                                    }
                                 }
+                                Spacer(modifier = Modifier.height(10.dp))
                             }
+                        }
 
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = onCanvasPrimary.copy(alpha = 0.08f)
-                            )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isQueueExpanded,
+                            enter = slideInVertically(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                initialOffsetY = { it }
+                            ) + fadeIn(tween(180)),
+                            exit = slideOutVertically(
+                                animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+                                targetOffsetY = { it }
+                            ) + fadeOut(tween(140)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            val dragState = rememberDragReorderState()
+                            val queue = playbackState.queue
 
-                            // Clean minimalist track list: Song Title on left, Duration on right (matching Image 2)
-                            LazyColumn(
+                            Column(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                contentPadding = PaddingValues(vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    .fillMaxSize()
+                                    .padding(horizontal = 20.dp)
+                                    .testTag("now_playing_expanded_queue_section")
                             ) {
-                                itemsIndexed(
-                                    items = queue,
-                                    key = { idx, item -> "${item.id}_$idx" }
-                                ) { idx, item ->
-                                    val isCurrent = idx == playbackState.currentIndex
-                                    val rowKey = "${item.id}_$idx"
+                                // Pull-down handle + Queue Utility Bar
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pointerInput(Unit) {
+                                            var pullDownAccum = 0f
+                                            var collapsed = false
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    pullDownAccum = 0f
+                                                    collapsed = false
+                                                },
+                                                onVerticalDrag = { _, dragAmount ->
+                                                    if (collapsed) return@detectVerticalDragGestures
+                                                    pullDownAccum += dragAmount
+                                                    if (pullDownAccum > 52f) {
+                                                        collapsed = true
+                                                        MixaHaptics.tap(view)
+                                                        isQueueExpanded = false
+                                                    }
+                                                }
+                                            )
+                                        }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 6.dp, bottom = 4.dp)
+                                            .width(36.dp)
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(onCanvasMuted.copy(alpha = 0.35f))
+                                    )
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .dragReorderItem(key = rowKey, state = dragState)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(
-                                                when {
-                                                    dragState.isDragging(rowKey) -> activeAccent.copy(alpha = 0.16f)
-                                                    isCurrent -> activeAccent.copy(alpha = 0.12f)
-                                                    else -> Color.Transparent
-                                                }
-                                            )
-                                            .hapticClickable(kind = MixaHapticKind.CONFIRM) {
-                                                onJumpToQueueIndex(idx)
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        AnimatedVisibility(
-                                            visible = queueReorderMode,
-                                            enter = fadeIn() + expandHorizontally(),
-                                            exit = fadeOut() + shrinkHorizontally()
-                                        ) {
-                                            DragReorderHandleBadge(
-                                                key = rowKey,
-                                                index = idx,
-                                                itemCount = queue.size,
-                                                state = dragState,
-                                                onMove = onMoveQueueItem,
-                                                tint = if (isCurrent) activeAccent else onCanvasMuted,
-                                                tag = "now_playing_queue_drag_handle_$idx",
-                                                modifier = Modifier.padding(end = 8.dp)
-                                            )
-                                        }
-
-                                        if (isCurrent) {
-                                            AnimatedEqualizerBars(
-                                                isPlaying = playbackState.isPlaying,
-                                                barColor = activeAccent,
-                                                modifier = Modifier.padding(end = 10.dp)
-                                            )
-                                        }
-
-                                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                            Text(
-                                                text = item.title,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
-                                                ),
-                                                color = if (isCurrent) activeAccent else onCanvasPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (item.artist.isNotBlank()) {
-                                                Text(
-                                                    text = item.artist,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = onCanvasMuted,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-
                                         Text(
-                                            text = if (item.isLiveStream) "LIVE" else formatDurationMs(item.durationMs),
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontWeight = FontWeight.Medium
+                                            text = "UP NEXT · ${queue.size}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                letterSpacing = 1.1.sp,
+                                                fontWeight = FontWeight.Bold
                                             ),
-                                            color = if (isCurrent) activeAccent else onCanvasMuted
+                                            color = activeAccent
                                         )
 
-                                        if (queueReorderMode && !isCurrent) {
-                                            IconButton(
-                                                onClick = {
-                                                    MixaHaptics.reject(view)
-                                                    onRemoveQueueItem(idx)
-                                                },
-                                                modifier = Modifier.size(34.dp)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (queue.size > 1) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = if (queueReorderMode) {
+                                                        activeAccent
+                                                    } else if (glassEnabled && tokens.isDark) {
+                                                        Color.White.copy(alpha = 0.08f)
+                                                    } else {
+                                                        colorScheme.surfaceContainerHigh
+                                                    },
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .hapticClickable(kind = MixaHapticKind.TAP) {
+                                                            queueReorderMode = !queueReorderMode
+                                                        }
+                                                        .testTag("now_playing_queue_drag_toggle")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.DragHandle,
+                                                            contentDescription = "Toggle drag reorder",
+                                                            tint = if (queueReorderMode) onAccentInk else onCanvasPrimary,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (queueReorderMode) "Done" else "Reorder",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (queueReorderMode) onAccentInk else onCanvasPrimary
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Remove from queue",
-                                                    tint = onCanvasMuted,
-                                                    modifier = Modifier.size(16.dp)
+                                                Text(
+                                                    text = "Radio",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = onCanvasMuted
+                                                )
+                                                Switch(
+                                                    checked = playbackState.isRadioActive,
+                                                    onCheckedChange = { checked ->
+                                                        MixaHaptics.toggle(view, checked)
+                                                        onToggleAutoRadio(checked)
+                                                    },
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = onAccentInk,
+                                                        checkedTrackColor = activeAccent
+                                                    ),
+                                                    modifier = Modifier.testTag("up_next_auto_radio_switch")
                                                 )
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            // Subtle centered collapse chevron matching Image 2 left
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        MixaHaptics.tap(view)
-                                        isQueueExpanded = false
-                                    },
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = onCanvasPrimary.copy(alpha = 0.10f)
+                                )
+
+                                // Clean minimalist track list: Song Title on left, Duration on right
+                                LazyColumn(
                                     modifier = Modifier
-                                        .size(36.dp)
-                                        .testTag("now_playing_queue_collapse_chevron")
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                    contentPadding = PaddingValues(vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Collapse queue",
-                                        tint = onCanvasMuted,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    itemsIndexed(
+                                        items = queue,
+                                        key = { idx, item -> safeQueueRowKey(queue, idx, item) }
+                                    ) { idx, item ->
+                                        val isCurrent = idx == playbackState.currentIndex
+                                        val rowKey = safeQueueRowKey(queue, idx, item)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .dragReorderItem(key = rowKey, state = dragState)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    when {
+                                                        dragState.isDragging(rowKey) -> activeAccent.copy(alpha = 0.18f)
+                                                        isCurrent -> activeAccent.copy(alpha = 0.13f)
+                                                        else -> Color.Transparent
+                                                    }
+                                                )
+                                                .hapticClickable(kind = MixaHapticKind.CONFIRM) {
+                                                    onJumpToQueueIndex(idx)
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AnimatedVisibility(
+                                                visible = queueReorderMode,
+                                                enter = fadeIn() + expandHorizontally(),
+                                                exit = fadeOut() + shrinkHorizontally()
+                                            ) {
+                                                DragReorderHandleBadge(
+                                                    key = rowKey,
+                                                    index = idx,
+                                                    itemCount = queue.size,
+                                                    state = dragState,
+                                                    onMove = onMoveQueueItem,
+                                                    tint = if (isCurrent) activeAccent else onCanvasMuted,
+                                                    tag = "now_playing_queue_drag_handle_$idx",
+                                                    modifier = Modifier.padding(end = 8.dp)
+                                                )
+                                            }
+
+                                            if (isCurrent) {
+                                                AnimatedEqualizerBars(
+                                                    isPlaying = playbackState.isPlaying,
+                                                    barColor = activeAccent,
+                                                    modifier = Modifier.padding(end = 10.dp)
+                                                )
+                                            }
+
+                                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                                Text(
+                                                    text = item.title,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                                                    ),
+                                                    color = if (isCurrent) activeAccent else onCanvasPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (item.artist.isNotBlank()) {
+                                                    Text(
+                                                        text = item.artist,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = onCanvasMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            Text(
+                                                text = if (item.isLiveStream) "LIVE" else formatDurationMs(item.durationMs),
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                color = if (isCurrent) activeAccent else onCanvasMuted
+                                            )
+
+                                            if (queueReorderMode && !isCurrent) {
+                                                IconButton(
+                                                    onClick = {
+                                                        MixaHaptics.reject(view)
+                                                        onRemoveQueueItem(idx)
+                                                    },
+                                                    modifier = Modifier.size(34.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Remove from queue",
+                                                        tint = onCanvasMuted,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    } else {
-                        // Subtle utility strip (Favorite, Lyrics, Quality) sitting cleanly above the dock
-                        Spacer(modifier = Modifier.weight(1f))
-                        if (track != null) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
-                            ) {
-                                NowPlayingMiniChip(
-                                    icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                    label = if (isFavorite) "Saved" else "Favorite",
-                                    highlighted = isFavorite,
-                                    accent = activeAccent,
-                                    glassEnabled = glassEnabled,
-                                    onCanvasPrimary = onCanvasPrimary,
-                                    onCanvasMuted = onCanvasMuted,
-                                    onClick = {
-                                        MixaHaptics.toggle(view, !isFavorite)
-                                        onToggleFavorite(track)
-                                    },
-                                    tag = "now_playing_quick_favorite"
-                                )
-                                NowPlayingMiniChip(
-                                    icon = Icons.Rounded.Lyrics,
-                                    label = "Lyrics",
-                                    highlighted = showFloatingLyrics,
-                                    accent = activeAccent,
-                                    glassEnabled = glassEnabled,
-                                    onCanvasPrimary = onCanvasPrimary,
-                                    onCanvasMuted = onCanvasMuted,
-                                    onClick = {
-                                        MixaHaptics.tap(view)
-                                        showFloatingLyrics = !showFloatingLyrics
-                                    },
-                                    tag = "now_playing_quick_lyrics"
-                                )
-                                if (playbackState.activeStreamInfo.isNotBlank()) {
-                                    NowPlayingMiniChip(
-                                        icon = Icons.Rounded.Tune,
-                                        label = playbackState.activeStreamInfo.substringBefore("•").trim().take(14),
-                                        highlighted = false,
-                                        accent = activeAccent,
-                                        glassEnabled = glassEnabled,
-                                        onCanvasPrimary = onCanvasPrimary,
-                                        onCanvasMuted = onCanvasMuted,
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    IconButton(
                                         onClick = {
                                             MixaHaptics.tap(view)
-                                            showQualitySwitcher = true
+                                            isQueueExpanded = false
                                         },
-                                        tag = "now_playing_quick_quality"
-                                    )
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("now_playing_queue_collapse_chevron")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Collapse queue",
+                                            tint = onCanvasMuted,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
                     }
 
                     // Floating Glassmorphic Control Dock (Image 1 + Image 2 fusion)
@@ -1281,6 +1368,7 @@ private fun CurvedArcProgressScrubber(
     archHeight: Dp,
     ringPadding: Dp,
     accentColor: Color,
+    thumbHoleColor: Color,
     glassEnabled: Boolean,
     timestampColor: Color,
     onSeekTo: (Long) -> Unit,
@@ -1467,7 +1555,7 @@ private fun CurvedArcProgressScrubber(
                     center = Offset(tx, ty)
                 )
                 drawCircle(
-                    color = CharcoalBaseDark,
+                    color = thumbHoleColor,
                     radius = innerRadius,
                     center = Offset(tx, ty)
                 )
@@ -1529,15 +1617,16 @@ private fun NowPlayingFloatingControlDock(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "dock_play_size"
     )
-    val dockFill = if (glassEnabled) {
-        Color.White.copy(alpha = 0.06f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+    val isDark = LocalSonoraTokens.current.isDark
+    val dockFill = when {
+        glassEnabled && isDark -> Color.White.copy(alpha = 0.06f)
+        glassEnabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
-    val dockBorder = if (glassEnabled) {
-        Color.White.copy(alpha = 0.11f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
+    val dockBorder = when {
+        glassEnabled && isDark -> Color.White.copy(alpha = 0.11f)
+        glassEnabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant
     }
 
     val playInteraction = remember { MutableInteractionSource() }
@@ -1670,14 +1759,17 @@ private fun NowPlayingMiniChip(
     onClick: () -> Unit,
     tag: String
 ) {
+    val isDark = LocalSonoraTokens.current.isDark
     val bg = when {
         highlighted -> accent.copy(alpha = 0.16f)
-        glassEnabled -> Color.White.copy(alpha = 0.06f)
+        glassEnabled && isDark -> Color.White.copy(alpha = 0.06f)
+        glassEnabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val borderColor = when {
         highlighted -> accent.copy(alpha = 0.45f)
-        glassEnabled -> Color.White.copy(alpha = 0.10f)
+        glassEnabled && isDark -> Color.White.copy(alpha = 0.10f)
+        glassEnabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
     val fg = if (highlighted) accent else onCanvasMuted

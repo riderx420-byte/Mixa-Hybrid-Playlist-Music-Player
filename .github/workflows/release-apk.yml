@@ -1,18 +1,15 @@
-name: Publish Mixa APK Release
+name: Build & Publish Mixa APK
 
 on:
   push:
     branches: [ main, master ]
-    paths:
-      - 'latest/mixa-v*.apk'
-      - 'app/build.gradle.kts'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  release-apk:
+  build-and-release-apk:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,32 +22,37 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Locate prebuilt APK or build debug APK
-        id: apk
-        run: |
-          VER="${{ steps.version.outputs.version }}"
-          if [ -f "latest/mixa-v${VER}-release.apk" ]; then
-            echo "path=latest/mixa-v${VER}-release.apk" >> "$GITHUB_OUTPUT"
-          elif [ -f "latest/mixa-v${VER}.apk" ]; then
-            echo "path=latest/mixa-v${VER}.apk" >> "$GITHUB_OUTPUT"
-          else
-            echo "path=" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Set up JDK 17 (if APK not prebuilt)
-        if: steps.apk.outputs.path == ''
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Build fallback APK
-        if: steps.apk.outputs.path == ''
+      - name: Decode debug keystore for APK signing
         run: |
+          if [ ! -f "debug.keystore" ] && [ -f "debug.keystore.base64" ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Render APK from pushed source
+        id: build_apk
+        run: |
+          VER="${{ steps.version.outputs.version }}"
           chmod +x gradlew
-          ./gradlew :app:assembleDebug
-          mkdir -p latest
-          cp app/build/outputs/apk/debug/app-debug.apk "latest/mixa-v${{ steps.version.outputs.version }}.apk"
+          ./gradlew :app:assembleDebug --no-daemon
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/mixa-v${VER}.apk"
+          echo "path=dist/mixa-v${VER}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK as GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mixa-v${{ steps.version.outputs.version }}-apk
+          path: ${{ steps.build_apk.outputs.path }}
+          retention-days: 30
 
       - name: Create or update GitHub Release with APK asset
         env:
@@ -58,14 +60,11 @@ jobs:
         run: |
           TAG="${{ steps.version.outputs.tag }}"
           VER="${{ steps.version.outputs.version }}"
-          APK_FILE="${{ steps.apk.outputs.path }}"
-          if [ -z "$APK_FILE" ]; then
-            APK_FILE="latest/mixa-v${VER}.apk"
-          fi
+          APK_FILE="${{ steps.build_apk.outputs.path }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_FILE" --clobber
           else
             gh release create "$TAG" "$APK_FILE" \
               --title "Mixa v${VER}" \
-              --notes "Automated APK release for Mixa v${VER}."
+              --notes "Automated APK build rendered on push for Mixa v${VER}."
           fi
