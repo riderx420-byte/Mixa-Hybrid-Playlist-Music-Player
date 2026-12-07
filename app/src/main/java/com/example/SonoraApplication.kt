@@ -36,7 +36,7 @@ class SonoraApplication : Application(), ImageLoaderFactory {
     private var latestPreferOpus: Boolean = true
 
     val database: SonoraDatabase by lazy { SonoraDatabase.getInstance(this) }
-    val innerTubeClient: InnerTubeClient by lazy { InnerTubeClient() }
+    val innerTubeClient: InnerTubeClient by lazy { InnerTubeClient(cacheDir = cacheDir) }
     val localScanner: LocalMediaScanner by lazy { LocalMediaScanner(this) }
     val settingsPreferences: SettingsPreferences by lazy { SettingsPreferences(this) }
     val audioEffectsManager: AudioEffectsManager by lazy {

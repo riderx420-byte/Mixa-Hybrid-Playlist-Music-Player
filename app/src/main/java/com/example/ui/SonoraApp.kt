@@ -259,7 +259,7 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                                 onSelectSource = viewModel::selectExploreSource,
                                 onDeleteHistoryItem = viewModel::deleteSearchHistoryItem,
                                 onClearHistory = viewModel::clearSearchHistory,
-                                onRefreshAll = viewModel::loadMainPlatformShelves,
+                                onRefreshAll = { viewModel.loadMainPlatformShelves(forceRefresh = true) },
                                 onPlayTrackList = viewModel::playTrackList,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onPlayNext = viewModel::playNext,
@@ -600,7 +600,11 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                 lyricsState = lyricsState,
                 onRefreshLyrics = viewModel::refreshCurrentTrackLyrics,
                 onImportLrcUri = viewModel::importLrcForCurrentTrack,
-                onNudgeLyricsOffsetMs = viewModel::nudgeLyricsSyncOffset
+                onNudgeLyricsOffsetMs = viewModel::nudgeLyricsSyncOffset,
+                onOpenAddStream = {
+                    showNowPlaying = false
+                    showAddHiResStreamSheet = true
+                }
             )
         }
 

@@ -41,10 +41,13 @@ internal interface LiquidGlassBevelShaderHandle {
         glareAngleRad: Float,
         dispersionStrength: Float,
         pressBoost: Float,
-        activeFocus: Float,
+        selectBoost: Float,
         lightX: Float,
         lightY: Float,
-        motionEnergy: Float
+        motionEnergy: Float,
+        touchX: Float,
+        touchY: Float,
+        hasTouch: Float
     ): Brush
 }
 

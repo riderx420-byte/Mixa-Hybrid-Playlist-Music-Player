@@ -330,8 +330,20 @@ class MusicRepository(
         return innerTubeClient.getSearchSuggestions(query)
     }
 
-    suspend fun getExploreFeatured(): Result<List<Track>> {
-        return innerTubeClient.getExploreFeatured()
+    suspend fun getExploreFeatured(forceRefresh: Boolean = false): Result<List<Track>> {
+        return innerTubeClient.getExploreFeatured(forceRefresh = forceRefresh)
+    }
+
+    suspend fun getCachedYoutubeTracksSnapshot(limit: Int = 12): List<Track> {
+        return runCatching {
+            dao.getCachedTracksBySourceOnce("YOUTUBE", limit).map { it.toDomain() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun getCachedExtensionTracksSnapshot(extensionId: String, limit: Int = 12): List<Track> {
+        return runCatching {
+            dao.getCachedExtensionTracksOnce(extensionId, limit).map { it.toDomain() }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun getAccountPersonalizedTracks(cookieOverride: String? = null): Result<List<Track>> {
@@ -458,10 +470,13 @@ class MusicRepository(
         return router.searchCatalog(extensionId, query, filter)
     }
 
-    suspend fun getExtensionFeatured(extensionId: String): Result<List<Track>> {
+    suspend fun getExtensionFeatured(
+        extensionId: String,
+        forceRefresh: Boolean = false
+    ): Result<List<Track>> {
         val router = isrcCrossMatchRouter
             ?: return Result.failure(IllegalStateException("Extension router unavailable"))
-        return router.getFeaturedCatalog(extensionId)
+        return router.getFeaturedCatalog(extensionId, forceRefresh = forceRefresh)
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

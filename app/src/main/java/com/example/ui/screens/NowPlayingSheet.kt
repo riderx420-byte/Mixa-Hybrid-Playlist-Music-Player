@@ -152,8 +152,10 @@ import com.example.ui.components.rememberDragReorderState
 import com.example.ui.components.safeQueueRowKey
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
+import com.example.ui.components.radio.GlassmorphicNowPlayingDock
 import com.example.ui.theme.MixaHaptics
 import com.example.ui.theme.hapticClickable
+import com.example.ui.theme.rememberArtworkPalette
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -200,6 +202,7 @@ fun NowPlayingSheet(
     onRefreshLyrics: () -> Unit = {},
     onImportLrcUri: (Uri) -> Unit = {},
     onNudgeLyricsOffsetMs: (Long) -> Unit = {},
+    onOpenAddStream: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showAddToPlaylist by remember { mutableStateOf(false) }
@@ -222,15 +225,37 @@ fun NowPlayingSheet(
     val view = LocalView.current
     val track = playbackState.currentTrack
 
-    // Match the active app theme's palette (accent, light/dark/AMOLED mode, dynamic color, & Simple Palette)
+    // Dynamic album-art color theming with smooth cross-track transitions and theme-mode contrast adaptation
+    val fallbackHeaderDeep = lerp(colorScheme.primary, colorScheme.primaryContainer, 0.24f)
+    val artworkPalette = rememberArtworkPalette(
+        artworkUri = track?.artworkUri,
+        fallbackAccent = colorScheme.primary,
+        fallbackHeaderDeep = fallbackHeaderDeep,
+        baseBackground = colorScheme.background,
+        baseElevated = colorScheme.surfaceContainerLow,
+        isDark = tokens.isDark,
+        isAmoled = tokens.isAmoled
+    )
     val activeAccent by animateColorAsState(
-        targetValue = colorScheme.primary,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        targetValue = artworkPalette.accent,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "now_playing_organic_accent"
     )
-    val headerAccentDeep = lerp(activeAccent, colorScheme.primaryContainer, 0.24f)
-    val baseBg = colorScheme.background
-    val elevatedWaveColor = colorScheme.surfaceContainerLow
+    val headerAccentDeep by animateColorAsState(
+        targetValue = artworkPalette.headerDeep,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "now_playing_header_deep"
+    )
+    val baseBg by animateColorAsState(
+        targetValue = artworkPalette.canvasBackground,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "now_playing_canvas_bg"
+    )
+    val elevatedWaveColor by animateColorAsState(
+        targetValue = artworkPalette.elevatedSurface,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "now_playing_wave_bg"
+    )
     val onCanvasPrimary = colorScheme.onBackground
     val onCanvasMuted = colorScheme.onSurfaceVariant
     val onAccentInk = if (activeAccent.luminance() > 0.45f) Color(0xFF111214) else colorScheme.onPrimary
@@ -438,10 +463,10 @@ fun NowPlayingSheet(
                     }
                 }
 
-                // Responsive arch dimensions (scales cleanly from compact / split-screen up to tablets)
-                val archWidth = (screenWidth * 0.62f).coerceIn(180.dp, 296.dp)
-                val expandedArchHeight = (screenHeight * 0.50f).coerceIn(210.dp, 450.dp)
-                val collapsedArchHeight = (screenHeight * 0.27f).coerceIn(128.dp, 250.dp)
+                // Responsive arch dimensions (scales cleanly with both floating controls and persistent Now Playing bar)
+                val archWidth = (screenWidth * 0.60f).coerceIn(172.dp, 286.dp)
+                val expandedArchHeight = (screenHeight * 0.43f).coerceIn(178.dp, 385.dp)
+                val collapsedArchHeight = (screenHeight * 0.24f).coerceIn(112.dp, 224.dp)
                 val animatedArchHeight by animateDpAsState(
                     targetValue = if (isQueueExpanded) collapsedArchHeight else expandedArchHeight,
                     animationSpec = spring(
@@ -1240,41 +1265,66 @@ fun NowPlayingSheet(
                         }
                     }
 
-                    // Floating Glassmorphic Control Dock (Image 1 + Image 2 fusion)
-                    NowPlayingFloatingControlDock(
-                        isPlaying = playbackState.isPlaying,
-                        isBuffering = playbackState.isBuffering,
-                        shuffleEnabled = playbackState.shuffleEnabled,
-                        isQueueExpanded = isQueueExpanded,
-                        accentColor = activeAccent,
-                        onAccentInk = onAccentInk,
-                        glassEnabled = glassEnabled,
-                        onCanvasPrimary = onCanvasPrimary,
-                        onCanvasMuted = onCanvasMuted,
-                        onToggleShuffle = {
-                            MixaHaptics.toggle(view, !playbackState.shuffleEnabled)
-                            onToggleShuffle()
-                        },
-                        onSkipPrevious = {
-                            MixaHaptics.confirm(view)
-                            onSkipPrevious()
-                        },
-                        onTogglePlayPause = {
-                            MixaHaptics.confirm(view)
-                            onTogglePlayPause()
-                        },
-                        onSkipNext = {
-                            MixaHaptics.confirm(view)
-                            onSkipNext()
-                        },
-                        onToggleQueue = {
-                            MixaHaptics.confirm(view)
-                            isQueueExpanded = !isQueueExpanded
-                        },
+                    // Floating Glassmorphic Control Dock (hanging-arch companion controls)
+                    if (!isQueueExpanded) {
+                        NowPlayingFloatingControlDock(
+                            isPlaying = playbackState.isPlaying,
+                            isBuffering = playbackState.isBuffering,
+                            shuffleEnabled = playbackState.shuffleEnabled,
+                            isQueueExpanded = isQueueExpanded,
+                            accentColor = activeAccent,
+                            onAccentInk = onAccentInk,
+                            glassEnabled = glassEnabled,
+                            onCanvasPrimary = onCanvasPrimary,
+                            onCanvasMuted = onCanvasMuted,
+                            onToggleShuffle = {
+                                MixaHaptics.toggle(view, !playbackState.shuffleEnabled)
+                                onToggleShuffle()
+                            },
+                            onSkipPrevious = {
+                                MixaHaptics.confirm(view)
+                                onSkipPrevious()
+                            },
+                            onTogglePlayPause = {
+                                MixaHaptics.confirm(view)
+                                onTogglePlayPause()
+                            },
+                            onSkipNext = {
+                                MixaHaptics.confirm(view)
+                                onSkipNext()
+                            },
+                            onToggleQueue = {
+                                MixaHaptics.confirm(view)
+                                isQueueExpanded = !isQueueExpanded
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    // Persistent Now Playing Bar kept present inside the Now Playing window
+                    GlassmorphicNowPlayingDock(
+                        playbackState = playbackState,
+                        playbackProgressFlow = playbackProgressFlow,
+                        favoriteIds = favoriteIds,
+                        isAmbientMeshBackdrop = true,
+                        radioContext = null,
+                        onExpandNowPlaying = { isQueueExpanded = !isQueueExpanded },
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onToggleFavoriteTrack = onToggleFavorite,
+                        onOpenQueue = { isQueueExpanded = !isQueueExpanded },
+                        onOpenAddStream = onOpenAddStream,
+                        onOpenEqualizer = onOpenEqualizer,
+                        isInNowPlayingWindow = true,
+                        accentOverride = activeAccent,
+                        onCollapseNowPlaying = onDismiss,
                         modifier = Modifier
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(horizontal = 20.dp, vertical = if (isQueueExpanded) 10.dp else 18.dp)
+                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
                     )
                 }
 

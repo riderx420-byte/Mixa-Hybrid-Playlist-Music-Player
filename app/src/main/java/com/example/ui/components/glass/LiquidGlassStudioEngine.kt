@@ -501,23 +501,25 @@ fun Modifier.liquidGlassSurface(
 
     val lightState = LocalLiquidGlassLight.current
     val backdrop = if (enableLensDistortion) LocalLiquidGlassBackdrop.current else null
+    val touchHolder = remember { TouchHitHolder() }
 
-    // Brief release hold on tap so quick taps visibly flash the RGB chromatic aberration prism
+    // Brief release hold on tap so quick taps visibly bloom at the hit spot and smoothly fade out
     var touchFlashActive by remember { mutableStateOf(false) }
-    LaunchedEffect(isPressed) {
-        if (isPressed) {
+    val effectivePressed = isPressed || touchHolder.isPointerDown.value
+    LaunchedEffect(effectivePressed) {
+        if (effectivePressed) {
             touchFlashActive = true
         } else if (touchFlashActive) {
-            delay(180L)
+            delay(210L)
             touchFlashActive = false
         }
     }
 
     val pressBoost by animateFloatAsState(
-        targetValue = if (isPressed || touchFlashActive) 1f else 0f,
+        targetValue = if (effectivePressed || touchFlashActive) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (isPressed) Spring.StiffnessHigh else Spring.StiffnessMediumLow
+            stiffness = if (effectivePressed) Spring.StiffnessHigh else Spring.StiffnessMediumLow
         ),
         label = "liquid_glass_press_boost"
     )
@@ -552,82 +554,100 @@ fun Modifier.liquidGlassSurface(
     val positionHolder = remember { PositionHolder() }
 
     this
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val activeChange = event.changes.firstOrNull { it.pressed }
+                    if (activeChange != null) {
+                        val pos = activeChange.position
+                        if (pos.x.isFinite() && pos.y.isFinite()) {
+                            touchHolder.hitXState.floatValue = pos.x
+                            touchHolder.hitYState.floatValue = pos.y
+                            touchHolder.hasHitState.value = true
+                        }
+                        if (!touchHolder.isPointerDown.value) {
+                            touchHolder.isPointerDown.value = true
+                        }
+                    } else if (touchHolder.isPointerDown.value) {
+                        touchHolder.isPointerDown.value = false
+                    }
+                }
+            }
+        }
         .onGloballyPositioned { coords ->
             positionHolder.rootTopLeft = coords.positionInRoot()
             positionHolder.hasPosition = true
         }
-        // Behind-glass reactive light ONLY for selected or touched buttons — zero moving lights on resting buttons
+        // Behind-glass reactive glow localized around the touch hit area (or subtle rim on selected chips)
         .drawBehind {
-            if (activeFocus <= 0.01f || size.width <= 1f || size.height <= 1f) return@drawBehind
+            if (activeFocus <= 0.01f || size.width <= 1f || size.height <= 1f ||
+                !size.width.isFinite() || !size.height.isFinite()
+            ) {
+                return@drawBehind
+            }
 
             val lx = lightState.lightXState.floatValue
             val ly = lightState.lightYState.floatValue
             val motion = lightState.motionEnergyState.floatValue
-            val backStrength = (spec.backLightIntensity * activeFocus * (0.42f + motion * 0.65f + pressBoost * 0.45f))
-                .coerceIn(0f, 0.78f)
+            val hasTouch = touchHolder.hasHitState.value
+            val hitX = if (hasTouch) touchHolder.hitXState.floatValue.coerceIn(0f, size.width) else size.width * 0.5f
+            val hitY = if (hasTouch) touchHolder.hitYState.floatValue.coerceIn(0f, size.height) else size.height * 0.5f
 
-            if (backStrength > 0.01f) {
-                val centerX = size.width * (0.5f + lx * 0.34f)
-                val centerY = size.height * (0.5f + ly * 0.30f)
-                val haloRadius = (size.maxDimension * 0.56f)
-                    .coerceAtLeast(size.minDimension * 1.15f)
-                    .coerceAtLeast(1f)
-                val splitPx = (3.6.dp.toPx() + 5.5.dp.toPx() * motion + 2.5.dp.toPx() * pressBoost) *
-                    spec.dispersionStrength
+            val useLocalizedHit = pressBoost > 0.02f && hasTouch
+            val centerX = if (useLocalizedHit) hitX else size.width * (0.5f + lx * 0.30f)
+            val centerY = if (useLocalizedHit) hitY else size.height * (0.5f + ly * 0.26f)
+            val haloRadius = if (useLocalizedHit) {
+                (size.minDimension * 0.78f).coerceAtLeast(24f)
+            } else {
+                (size.maxDimension * 0.48f).coerceAtLeast(size.minDimension * 0.95f).coerceAtLeast(16f)
+            }
+            val backStrength = (
+                spec.backLightIntensity * (
+                    selectBoost * (0.34f + motion * 0.45f) +
+                        pressBoost * 0.52f
+                    )
+                ).coerceIn(0f, 0.65f)
 
-                // Red chromatic backlight lobe
+            if (backStrength > 0.01f && haloRadius > 1f) {
+                val splitPx = (2.8.dp.toPx() + 3.2.dp.toPx() * pressBoost) * spec.dispersionStrength
+
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFFF244C).copy(alpha = backStrength * 0.42f),
+                            Color(0xFFFF244C).copy(alpha = backStrength * 0.36f),
                             Color.Transparent
                         ),
-                        center = Offset(centerX + splitPx, centerY - splitPx * 0.45f),
-                        radius = haloRadius * 0.90f
+                        center = Offset(centerX + splitPx, centerY - splitPx * 0.4f),
+                        radius = haloRadius * 0.82f
                     ),
-                    radius = haloRadius * 0.90f,
-                    center = Offset(centerX + splitPx, centerY - splitPx * 0.45f)
+                    radius = haloRadius * 0.82f,
+                    center = Offset(centerX + splitPx, centerY - splitPx * 0.4f)
                 )
 
-                // Green chromatic backlight lobe
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF22E58B).copy(alpha = backStrength * 0.28f),
+                            Color(0xFF28A4FF).copy(alpha = backStrength * 0.38f),
                             Color.Transparent
                         ),
-                        center = Offset(centerX, centerY + splitPx * 0.55f),
-                        radius = haloRadius * 0.84f
+                        center = Offset(centerX - splitPx, centerY + splitPx * 0.3f),
+                        radius = haloRadius * 0.82f
                     ),
-                    radius = haloRadius * 0.84f,
-                    center = Offset(centerX, centerY + splitPx * 0.55f)
+                    radius = haloRadius * 0.82f,
+                    center = Offset(centerX - splitPx, centerY + splitPx * 0.3f)
                 )
 
-                // Blue/Cyan chromatic backlight lobe
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF28A4FF).copy(alpha = backStrength * 0.44f),
-                            Color.Transparent
-                        ),
-                        center = Offset(centerX - splitPx, centerY - splitPx * 0.30f),
-                        radius = haloRadius * 0.90f
-                    ),
-                    radius = haloRadius * 0.90f,
-                    center = Offset(centerX - splitPx, centerY - splitPx * 0.30f)
-                )
-
-                // Crisp white caustic core
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = backStrength * 0.34f),
+                            Color.White.copy(alpha = backStrength * 0.30f),
                             Color.Transparent
                         ),
                         center = Offset(centerX, centerY),
-                        radius = haloRadius * 0.85f
+                        radius = haloRadius * 0.76f
                     ),
-                    radius = haloRadius * 0.85f,
+                    radius = haloRadius * 0.76f,
                     center = Offset(centerX, centerY)
                 )
             }
@@ -640,6 +660,10 @@ fun Modifier.liquidGlassSurface(
         )
         .clip(shape)
         .drawWithContent {
+            if (size.width <= 1f || size.height <= 1f || !size.width.isFinite() || !size.height.isFinite()) {
+                drawContent()
+                return@drawWithContent
+            }
             val radiusPx = if (cornerRadius >= 500.dp) {
                 size.minDimension / 2f
             } else {
@@ -665,7 +689,9 @@ fun Modifier.liquidGlassSurface(
                 val relY = positionHolder.rootTopLeft.y - backdrop.hostRootTopLeft.y
                 val wPx = size.width.roundToInt().coerceAtLeast(1)
                 val hPx = size.height.roundToInt().coerceAtLeast(1)
-                val withinHost = relX + size.width > 0f &&
+                val withinHost = relX.isFinite() &&
+                    relY.isFinite() &&
+                    relX + size.width > 0f &&
                     relY + size.height > 0f &&
                     relX < backdrop.hostSize.width.toFloat() &&
                     relY < backdrop.hostSize.height.toFloat()
@@ -718,31 +744,48 @@ fun Modifier.liquidGlassSurface(
                 cornerRadius = CornerRadius(radiusPx, radiusPx)
             )
 
-            // Only read moving light coordinates when this button is selected or touched
-            val lx = if (activeFocus > 0.01f) lightState.lightXState.floatValue else 0f
-            val ly = if (activeFocus > 0.01f) lightState.lightYState.floatValue else 0f
-            val motion = if (activeFocus > 0.01f) lightState.motionEnergyState.floatValue else 0f
-            val dynamicAngleDeg = if (activeFocus > 0.01f) {
-                spec.glareAngleDeg + lightState.glareAngleOffsetDegState.floatValue * activeFocus
+            val lx = if (selectBoost > 0.01f) lightState.lightXState.floatValue else 0f
+            val ly = if (selectBoost > 0.01f) lightState.lightYState.floatValue else 0f
+            val motion = if (selectBoost > 0.01f) lightState.motionEnergyState.floatValue else 0f
+            val dynamicAngleDeg = if (selectBoost > 0.01f) {
+                spec.glareAngleDeg + lightState.glareAngleOffsetDegState.floatValue * selectBoost
             } else {
                 spec.glareAngleDeg
             }
 
-            // Inner soft transmission bloom ONLY on active/selected buttons
-            if (activeFocus > 0.01f && spec.innerGlowAlpha > 0f && size.width > 1f && size.height > 1f) {
-                val glowCenter = Offset(
-                    x = size.width * (0.5f + lx * 0.40f),
-                    y = size.height * (0.5f + ly * 0.34f)
+            val hasTouch = touchHolder.hasHitState.value
+            val hitX = if (hasTouch) touchHolder.hitXState.floatValue.coerceIn(0f, size.width) else size.width * 0.5f
+            val hitY = if (hasTouch) touchHolder.hitYState.floatValue.coerceIn(0f, size.height) else size.height * 0.5f
+            val hitCenter = Offset(hitX, hitY)
+            val hitRadius = maxOf(size.minDimension * 0.92f, size.maxDimension * 0.44f, 28f)
+
+            // Localized hit-area interior light bloom (bright at finger press point, fades smoothly across the rest of the button)
+            if (pressBoost > 0.008f) {
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.White.copy(alpha = (0.34f * pressBoost).coerceAtMost(0.42f)),
+                        0.34f to Color.White.copy(alpha = (0.15f * pressBoost).coerceAtMost(0.22f)),
+                        0.68f to Color.White.copy(alpha = (0.04f * pressBoost).coerceAtMost(0.08f)),
+                        1.0f to Color.Transparent,
+                        center = hitCenter,
+                        radius = hitRadius
+                    ),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx)
                 )
-                val innerAlpha = spec.innerGlowAlpha * activeFocus * (1.1f + 0.55f * motion + 0.40f * pressBoost)
+            } else if (selectBoost > 0.01f && spec.innerGlowAlpha > 0f) {
+                val glowCenter = Offset(
+                    x = size.width * (0.5f + lx * 0.36f),
+                    y = size.height * (0.5f + ly * 0.30f)
+                )
+                val innerAlpha = spec.innerGlowAlpha * selectBoost * (1.0f + 0.45f * motion)
                 drawRoundRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = innerAlpha.coerceAtMost(0.32f)),
+                            Color.White.copy(alpha = innerAlpha.coerceAtMost(0.24f)),
                             Color.Transparent
                         ),
                         center = glowCenter,
-                        radius = (size.maxDimension * 0.65f).coerceAtLeast(1f)
+                        radius = (size.maxDimension * 0.58f).coerceAtLeast(1f)
                     ),
                     cornerRadius = CornerRadius(radiusPx, radiusPx)
                 )
@@ -751,33 +794,42 @@ fun Modifier.liquidGlassSurface(
             // 3. Button content (crisp white label/icon)
             drawContent()
 
-            // 4. Optical glass bevel + prominent RGB chromatic aberration (when selected/touched)
+            // 4. Optical glass bevel + localized hit-area specular & chromatic edge highlight
+            var drewAgslBevel = false
             if (bevelShaderHandle != null) {
-                val bezelPx = (size.minDimension * spec.bezelThicknessFraction).coerceIn(6f, 36f)
-                val glareRad = Math.toRadians(dynamicAngleDeg.toDouble()).toFloat()
-                val brush = bevelShaderHandle.buildBrush(
-                    width = size.width,
-                    height = size.height,
-                    cornerRadiusPx = radiusPx,
-                    bezelPx = bezelPx,
-                    fresnelIntensity = spec.fresnelIntensity,
-                    fresnelPower = spec.fresnelPower,
-                    glareIntensity = spec.glareIntensity,
-                    glareAngleRad = glareRad,
-                    dispersionStrength = spec.dispersionStrength,
-                    pressBoost = pressBoost,
-                    activeFocus = activeFocus,
-                    lightX = lx,
-                    lightY = ly,
-                    motionEnergy = motion
-                )
-                drawRoundRect(
-                    brush = brush,
-                    cornerRadius = CornerRadius(radiusPx, radiusPx)
-                )
-            } else {
+                drewAgslBevel = runCatching {
+                    val bezelPx = (size.minDimension * spec.bezelThicknessFraction).coerceIn(6f, 36f)
+                    val glareRad = Math.toRadians(dynamicAngleDeg.toDouble()).toFloat()
+                    val brush = bevelShaderHandle.buildBrush(
+                        width = size.width,
+                        height = size.height,
+                        cornerRadiusPx = radiusPx,
+                        bezelPx = bezelPx,
+                        fresnelIntensity = spec.fresnelIntensity,
+                        fresnelPower = spec.fresnelPower,
+                        glareIntensity = spec.glareIntensity,
+                        glareAngleRad = glareRad,
+                        dispersionStrength = spec.dispersionStrength,
+                        pressBoost = pressBoost,
+                        selectBoost = selectBoost,
+                        lightX = lx,
+                        lightY = ly,
+                        motionEnergy = motion,
+                        touchX = hitX,
+                        touchY = hitY,
+                        hasTouch = if (hasTouch) 1f else 0f
+                    )
+                    drawRoundRect(
+                        brush = brush,
+                        cornerRadius = CornerRadius(radiusPx, radiusPx)
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+
+            if (!drewAgslBevel) {
                 // Precision Android 7–12 fallback (including Android 10):
-                // Calm static monochrome meniscus rim when resting; vivid 3-channel RGB bevel when selected/touched
+                // Calm static monochrome meniscus rim when resting; hit-localized radial specular + chromatic edge on press!
                 val rad = Math.toRadians(dynamicAngleDeg.toDouble())
                 val dirX = cos(rad).toFloat()
                 val dirY = sin(rad).toFloat()
@@ -790,36 +842,73 @@ fun Modifier.liquidGlassSurface(
                     y = size.height * (0.5f + dirY * 0.5f)
                 )
 
-                // Top curved specular lens dome
+                // Calm top curved specular lens dome (never blasts entire button on press)
+                val domeHeight = (size.height * 0.44f).coerceAtLeast(1f)
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = (0.14f + 0.08f * activeFocus) * spec.glareIntensity),
+                            Color.White.copy(alpha = (0.12f + 0.05f * selectBoost) * spec.glareIntensity),
                             Color.Transparent
                         ),
                         startY = 0f,
-                        endY = size.height * 0.46f
+                        endY = domeHeight
                     ),
                     topLeft = Offset(1.dp.toPx(), 0.5.dp.toPx()),
-                    size = Size((size.width - 2.dp.toPx()).coerceAtLeast(0f), size.height * 0.46f),
+                    size = Size((size.width - 2.dp.toPx()).coerceAtLeast(0f), domeHeight),
                     cornerRadius = CornerRadius(radiusPx, radiusPx)
                 )
 
-                // Prominent 3-channel RGB chromatic aberration ONLY on selected or touched buttons
-                if (activeFocus > 0.01f && spec.dispersionStrength > 0.05f) {
-                    val caOffsetPx = (1.65.dp.toPx() + 0.9.dp.toPx() * pressBoost + 0.7.dp.toPx() * motion) *
-                        spec.dispersionStrength
-                    val caAlpha = (0.68f + 0.24f * pressBoost) * activeFocus * spec.dispersionStrength.coerceAtMost(1.1f)
-                    val orthoX = -dirY
-                    val orthoY = dirX
+                // Touch-localized edge light + RGB chromatic edge dispersion fading out from the hit area!
+                if (pressBoost > 0.01f) {
+                    val rimRadius = maxOf(size.minDimension * 1.05f, size.maxDimension * 0.48f, 32f)
+                    val caShiftPx = (1.5.dp.toPx() * spec.dispersionStrength).coerceAtMost(3f)
 
-                    // Red shifted +dir
+                    if (spec.dispersionStrength > 0.05f) {
+                        drawRoundRect(
+                            brush = Brush.radialGradient(
+                                0.0f to Color(0xFFFF2A55).copy(alpha = (0.62f * pressBoost).coerceAtMost(0.75f)),
+                                0.55f to Color(0xFFFF4D6D).copy(alpha = (0.24f * pressBoost).coerceAtMost(0.32f)),
+                                1.0f to Color.Transparent,
+                                center = Offset(hitX + caShiftPx, hitY - caShiftPx * 0.4f),
+                                radius = rimRadius
+                            ),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = 1.9.dp.toPx())
+                        )
+                        drawRoundRect(
+                            brush = Brush.radialGradient(
+                                0.0f to Color(0xFF28A4FF).copy(alpha = (0.64f * pressBoost).coerceAtMost(0.78f)),
+                                0.55f to Color(0xFF56CCF2).copy(alpha = (0.24f * pressBoost).coerceAtMost(0.32f)),
+                                1.0f to Color.Transparent,
+                                center = Offset(hitX - caShiftPx, hitY + caShiftPx * 0.4f),
+                                radius = rimRadius
+                            ),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = 1.9.dp.toPx())
+                        )
+                    }
+
+                    // Bright white specular rim right at the finger hit point, fading to transparent on the far side
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            0.0f to Color.White.copy(alpha = (0.86f * pressBoost).coerceAtMost(0.92f)),
+                            0.45f to Color.White.copy(alpha = (0.36f * pressBoost).coerceAtMost(0.45f)),
+                            1.0f to Color.Transparent,
+                            center = hitCenter,
+                            radius = rimRadius
+                        ),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                } else if (selectBoost > 0.01f && spec.dispersionStrength > 0.05f) {
+                    val caOffsetPx = (1.4.dp.toPx() + 0.6.dp.toPx() * motion) * spec.dispersionStrength
+                    val caAlpha = 0.62f * selectBoost * spec.dispersionStrength.coerceAtMost(1.05f)
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFFFF244C).copy(alpha = caAlpha.coerceAtMost(0.95f)),
+                                Color(0xFFFF244C).copy(alpha = caAlpha.coerceAtMost(0.85f)),
                                 Color.Transparent,
-                                Color(0xFFFF5A36).copy(alpha = (caAlpha * 0.65f).coerceAtMost(0.85f))
+                                Color(0xFFFF5A36).copy(alpha = (caAlpha * 0.58f).coerceAtMost(0.75f))
                             ),
                             start = start,
                             end = end
@@ -827,33 +916,14 @@ fun Modifier.liquidGlassSurface(
                         topLeft = Offset(caOffsetPx * dirX, caOffsetPx * dirY),
                         size = size,
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
-                        style = Stroke(width = 2.0.dp.toPx())
+                        style = Stroke(width = 1.8.dp.toPx())
                     )
-
-                    // Green shifted orthogonally along mid-arc
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
+                                Color(0xFF28A4FF).copy(alpha = (caAlpha * 0.65f).coerceAtMost(0.82f)),
                                 Color.Transparent,
-                                Color(0xFF22E58B).copy(alpha = (caAlpha * 0.72f).coerceAtMost(0.82f)),
-                                Color.Transparent
-                            ),
-                            start = start,
-                            end = end
-                        ),
-                        topLeft = Offset(caOffsetPx * 0.5f * orthoX, caOffsetPx * 0.5f * orthoY),
-                        size = size,
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                        style = Stroke(width = 1.6.dp.toPx())
-                    )
-
-                    // Blue/Cyan shifted -dir
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF28A4FF).copy(alpha = (caAlpha * 0.72f).coerceAtMost(0.90f)),
-                                Color.Transparent,
-                                Color(0xFF6366F1).copy(alpha = caAlpha.coerceAtMost(0.95f))
+                                Color(0xFF6366F1).copy(alpha = caAlpha.coerceAtMost(0.85f))
                             ),
                             start = end,
                             end = start
@@ -861,26 +931,33 @@ fun Modifier.liquidGlassSurface(
                         topLeft = Offset(-caOffsetPx * dirX, -caOffsetPx * dirY),
                         size = size,
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
-                        style = Stroke(width = 2.0.dp.toPx())
+                        style = Stroke(width = 1.8.dp.toPx())
                     )
                 }
 
-                // Crisp primary white Fresnel rim
+                // Calm resting monochrome white Fresnel rim
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = (0.50f + 0.24f * activeFocus) * spec.fresnelIntensity.coerceAtLeast(0.55f)),
-                            Color.White.copy(alpha = 0.14f),
-                            Color.White.copy(alpha = (0.28f + 0.18f * activeFocus) * spec.glareIntensity.coerceAtLeast(0.4f))
+                            Color.White.copy(alpha = (0.44f + 0.20f * selectBoost) * spec.fresnelIntensity.coerceAtLeast(0.55f)),
+                            Color.White.copy(alpha = 0.12f),
+                            Color.White.copy(alpha = (0.24f + 0.14f * selectBoost) * spec.glareIntensity.coerceAtLeast(0.4f))
                         ),
                         start = start,
                         end = end
                     ),
                     cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    style = Stroke(width = 1.15.dp.toPx())
+                    style = Stroke(width = 1.1.dp.toPx())
                 )
             }
         }
+}
+
+private class TouchHitHolder {
+    val hitXState = mutableFloatStateOf(0f)
+    val hitYState = mutableFloatStateOf(0f)
+    val hasHitState = mutableStateOf(false)
+    val isPointerDown = mutableStateOf(false)
 }
 
 private class PositionHolder {
@@ -1001,7 +1078,7 @@ fun LiquidGlassIconButton(
                 enabled = enabled,
                 role = Role.Button,
                 interactionSource = interactionSource,
-                indication = ripple(color = contentBaseColor)
+                indication = if (tokens.glassmorphismEnabled) null else ripple(color = contentBaseColor)
             ) {
                 MixaHaptics.perform(view, hapticKind)
                 onClick()
@@ -1096,7 +1173,7 @@ private fun LiquidGlassActionButton(
                 enabled = enabled,
                 role = Role.Button,
                 interactionSource = interactionSource,
-                indication = ripple(color = contentBaseColor)
+                indication = if (tokens.glassmorphismEnabled) null else ripple(color = contentBaseColor)
             ) {
                 MixaHaptics.perform(view, hapticKind)
                 onClick()

@@ -23,6 +23,12 @@ interface SonoraDao {
     @Query("SELECT * FROM cached_tracks WHERE source = 'DIRECT_STREAM' ORDER BY COALESCE(lastPlayedAt, dateAdded) DESC")
     fun observeDirectStreamTracks(): Flow<List<CachedTrackEntity>>
 
+    @Query("SELECT * FROM cached_tracks WHERE source = :source ORDER BY COALESCE(lastPlayedAt, dateAdded) DESC LIMIT :limit")
+    suspend fun getCachedTracksBySourceOnce(source: String, limit: Int): List<CachedTrackEntity>
+
+    @Query("SELECT * FROM cached_tracks WHERE source = 'EXTENSION' AND extensionId = :extensionId ORDER BY COALESCE(lastPlayedAt, dateAdded) DESC LIMIT :limit")
+    suspend fun getCachedExtensionTracksOnce(extensionId: String, limit: Int): List<CachedTrackEntity>
+
     @Query("DELETE FROM cached_tracks WHERE id = :trackId")
     suspend fun deleteTrackById(trackId: String)
 

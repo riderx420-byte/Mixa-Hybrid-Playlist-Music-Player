@@ -39,16 +39,22 @@ class IsrcCrossMatchRouter(
 
     private val resolutionCache = ConcurrentHashMap<String, CachedResolution>()
     private val searchCache = ConcurrentHashMap<String, CachedSearch>()
+    private val featuredCache = ConcurrentHashMap<String, CachedSearch>()
+    private val missingFeaturedHookExtensions = ConcurrentHashMap.newKeySet<String>()
 
     fun clearCache() {
         resolutionCache.clear()
         searchCache.clear()
+        featuredCache.clear()
+        missingFeaturedHookExtensions.clear()
     }
 
     fun clearExtensionCache(extensionId: String) {
         runtime.evictExtension(extensionId)
         val searchPrefix = "$extensionId|"
         searchCache.keys.removeIf { it.startsWith(searchPrefix) }
+        featuredCache.remove(extensionId)
+        missingFeaturedHookExtensions.remove(extensionId)
         val resPrefix = "$extensionId::"
         resolutionCache.entries.removeIf { (k, v) ->
             k.startsWith(resPrefix) || v.audio.resolvedByExtensionId == extensionId
@@ -174,11 +180,25 @@ class IsrcCrossMatchRouter(
         }
     }
 
-    suspend fun getFeaturedCatalog(extensionId: String): Result<List<Track>> = withContext(Dispatchers.IO) {
+    suspend fun getFeaturedCatalog(
+        extensionId: String,
+        forceRefresh: Boolean = false
+    ): Result<List<Track>> = withContext(Dispatchers.IO) {
         runCatching {
             val ext = packageManager.getInstalledExtension(extensionId)
                 ?: throw IllegalStateException("Extension '$extensionId' is not installed")
             if (!ext.isEnabled) return@runCatching emptyList()
+            val now = System.currentTimeMillis()
+            if (!forceRefresh) {
+                if (extensionId in missingFeaturedHookExtensions) {
+                    return@runCatching emptyList()
+                }
+                featuredCache[extensionId]?.let { cached ->
+                    if (now < cached.expiresAtMs && cached.tracks.isNotEmpty()) {
+                        return@runCatching cached.tracks
+                    }
+                }
+            }
             val script = packageManager.readEntryScript(ext)
             val raw = runtime.invokeHook(
                 extension = ext,
@@ -187,9 +207,17 @@ class IsrcCrossMatchRouter(
                 argsJsonArray = "[]"
             )
             if (raw == "__SONORA_HOOK_MISSING__") {
+                missingFeaturedHookExtensions.add(extensionId)
                 emptyList()
             } else {
-                ExtensionManifestParser.parseTracksFromJsResult(raw, ext)
+                val parsed = ExtensionManifestParser.parseTracksFromJsResult(raw, ext)
+                if (parsed.isNotEmpty()) {
+                    featuredCache[extensionId] = CachedSearch(
+                        tracks = parsed,
+                        expiresAtMs = System.currentTimeMillis() + FEATURED_CACHE_TTL_MS
+                    )
+                }
+                parsed
             }
         }
     }
@@ -519,7 +547,8 @@ class IsrcCrossMatchRouter(
 
     companion object {
         private const val CACHE_TTL_MS = 5 * 60_000L
-        private const val SEARCH_CACHE_TTL_MS = 2 * 60_000L
+        private const val SEARCH_CACHE_TTL_MS = 5 * 60_000L
+        private const val FEATURED_CACHE_TTL_MS = 10 * 60_000L
         private const val MAX_SEARCH_CACHE_ENTRIES = 64
 
         fun pickBestMetadataMatch(

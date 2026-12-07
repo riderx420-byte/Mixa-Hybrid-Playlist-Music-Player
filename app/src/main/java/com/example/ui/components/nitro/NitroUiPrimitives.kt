@@ -210,25 +210,16 @@ fun NitroFloatingTabBar(
     val tokens = LocalSonoraTokens.current
     val glassEnabled = tokens.glassmorphismEnabled
     val safeSelectedIndex = selectedIndex.coerceIn(0, items.lastIndex)
-    var isBarTouched by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 520.dp)
             .height(62.dp)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                        isBarTouched = event.changes.any { it.pressed }
-                    }
-                }
-            }
             .liquidGlassSurface(
                 spec = remember { NitroGlassEffect.TabBar.toLiquidGlassSpec() },
                 cornerRadius = 999.dp,
-                isPressed = isBarTouched,
+                isPressed = false,
                 isSelected = false,
                 elevation = if (glassEnabled) 16.dp else 4.dp
             )

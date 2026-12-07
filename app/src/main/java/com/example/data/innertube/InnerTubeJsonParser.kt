@@ -104,13 +104,15 @@ object InnerTubeJsonParser {
         runCatching {
             val root = JSONObject(rawJson)
             collectMusicResponsiveItems(root) { itemObj ->
+                if (results.size >= 24) return@collectMusicResponsiveItems
                 val track = parseResponsiveListItem(itemObj, SearchFilter.SONGS)
                 if (track != null && seenIds.add(track.id)) {
                     results.add(track)
                 }
             }
-            if (results.size < 10) {
+            if (results.size < 20) {
                 collectTwoRowItems(root) { twoRowObj ->
+                    if (results.size >= 24) return@collectTwoRowItems
                     val track = parseTwoRowItem(twoRowObj)
                     if (track != null && seenIds.add(track.id)) {
                         results.add(track)

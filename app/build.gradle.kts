@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.sonora.mfxqkp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 23
-    versionName = "2.7.1"
+    versionCode = 24
+    versionName = "2.7.2"
     buildConfigField("Boolean", "IS_EXPERIMENTAL", "false")
     buildConfigField("String", "BUILD_CHANNEL", "\"stable\"")
 

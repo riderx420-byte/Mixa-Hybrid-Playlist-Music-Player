@@ -4,11 +4,13 @@ import com.example.domain.model.SearchFilter
 import com.example.domain.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Cache
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -23,8 +25,19 @@ class StreamExtractionException(
 ) : IOException(message, cause)
 
 class InnerTubeClient(
-    private val streamCache: StreamUrlCache = StreamUrlCache()
+    private val streamCache: StreamUrlCache = StreamUrlCache(),
+    cacheDir: File? = null
 ) {
+    private data class TimedTracksCache(
+        val tracks: List<Track>,
+        val expiresAtMs: Long
+    )
+
+    private data class TimedSuggestionsCache(
+        val suggestions: List<String>,
+        val expiresAtMs: Long
+    )
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     @Volatile
@@ -33,6 +46,11 @@ class InnerTubeClient(
     @Volatile
     private var sharedVisitorData: String? = null
 
+    @Volatile
+    private var exploreFeaturedCache: TimedTracksCache? = null
+
+    private val searchResultCache = ConcurrentHashMap<String, TimedTracksCache>()
+    private val suggestionsCache = ConcurrentHashMap<String, TimedSuggestionsCache>()
     private val failedStreamUrls = ConcurrentHashMap<String, Long>()
     private val clientFailureTimestamps = ConcurrentHashMap<String, Long>()
 
@@ -47,6 +65,7 @@ class InnerTubeClient(
             sessionCookie = clean
             webRemixVisitorData = null
             sharedVisitorData = null
+            exploreFeaturedCache = null
             streamCache.clear()
             failedStreamUrls.clear()
             clientFailureTimestamps.clear()
@@ -62,6 +81,9 @@ class InnerTubeClient(
         streamCache.clear()
         failedStreamUrls.clear()
         clientFailureTimestamps.clear()
+        exploreFeaturedCache = null
+        searchResultCache.clear()
+        suggestionsCache.clear()
         sharedVisitorData = null
     }
 
@@ -96,18 +118,41 @@ class InnerTubeClient(
     }
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .apply {
+            if (cacheDir != null) {
+                runCatching {
+                    val httpCacheDir = File(cacheDir, "mixa_http_cache")
+                    cache(Cache(httpCacheDir, 25L * 1024L * 1024L))
+                }
+            }
+        }
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(16, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
-    suspend fun search(query: String, filter: SearchFilter): Result<List<Track>> =
+    suspend fun search(
+        query: String,
+        filter: SearchFilter,
+        bypassCache: Boolean = false
+    ): Result<List<Track>> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val trimmed = query.trim()
+                if (trimmed.isBlank()) return@runCatching emptyList()
+                val cacheKey = "${trimmed.lowercase()}|${filter.name}"
+                val now = System.currentTimeMillis()
+                if (!bypassCache) {
+                    searchResultCache[cacheKey]?.let { cached ->
+                        if (now < cached.expiresAtMs && cached.tracks.isNotEmpty()) {
+                            return@runCatching cached.tracks
+                        }
+                    }
+                }
                 val payload = JSONObject().apply {
                     put("context", InnerTubeClients.buildContextJson(InnerTubeClients.WEB_REMIX, webRemixVisitorData))
-                    put("query", query.trim())
+                    put("query", trimmed)
                     put("params", filter.innerTubeParams)
                 }
                 val raw = executePost(
@@ -115,24 +160,56 @@ class InnerTubeClient(
                     spec = InnerTubeClients.WEB_REMIX,
                     body = payload
                 )
-                InnerTubeJsonParser.parseSearchResults(raw, filter)
+                val parsed = InnerTubeJsonParser.parseSearchResults(raw, filter)
+                if (parsed.isNotEmpty()) {
+                    if (searchResultCache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+                        searchResultCache.entries.removeIf { it.value.expiresAtMs <= now }
+                        if (searchResultCache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+                            searchResultCache.keys.firstOrNull()?.let { searchResultCache.remove(it) }
+                        }
+                    }
+                    searchResultCache[cacheKey] = TimedTracksCache(
+                        tracks = parsed,
+                        expiresAtMs = now + SEARCH_CACHE_TTL_MS
+                    )
+                }
+                parsed
             }
         }
 
     suspend fun getSearchSuggestions(query: String): Result<List<String>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                if (query.isBlank()) return@runCatching emptyList()
+                val trimmed = query.trim()
+                if (trimmed.isBlank()) return@runCatching emptyList()
+                val cacheKey = trimmed.lowercase()
+                val now = System.currentTimeMillis()
+                suggestionsCache[cacheKey]?.let { cached ->
+                    if (now < cached.expiresAtMs) {
+                        return@runCatching cached.suggestions
+                    }
+                }
                 val payload = JSONObject().apply {
                     put("context", InnerTubeClients.buildContextJson(InnerTubeClients.WEB_REMIX, webRemixVisitorData))
-                    put("input", query.trim())
+                    put("input", trimmed)
                 }
                 val raw = executePost(
                     url = "${InnerTubeClients.BASE_URL}music/get_search_suggestions?prettyPrint=false",
                     spec = InnerTubeClients.WEB_REMIX,
                     body = payload
                 )
-                InnerTubeJsonParser.parseSearchSuggestions(raw)
+                val parsed = InnerTubeJsonParser.parseSearchSuggestions(raw)
+                if (suggestionsCache.size >= MAX_SUGGESTIONS_CACHE_ENTRIES) {
+                    suggestionsCache.entries.removeIf { it.value.expiresAtMs <= now }
+                    if (suggestionsCache.size >= MAX_SUGGESTIONS_CACHE_ENTRIES) {
+                        suggestionsCache.keys.firstOrNull()?.let { suggestionsCache.remove(it) }
+                    }
+                }
+                suggestionsCache[cacheKey] = TimedSuggestionsCache(
+                    suggestions = parsed,
+                    expiresAtMs = now + SUGGESTIONS_CACHE_TTL_MS
+                )
+                parsed
             }
         }
 
@@ -155,33 +232,63 @@ class InnerTubeClient(
             }
         }
 
-    suspend fun getExploreFeatured(): Result<List<Track>> =
+    suspend fun getExploreFeatured(forceRefresh: Boolean = false): Result<List<Track>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val payload = JSONObject().apply {
-                    put("context", InnerTubeClients.buildContextJson(InnerTubeClients.WEB_REMIX, webRemixVisitorData))
-                    put("browseId", "FEmusic_charts")
-                }
-                val raw = executePost(
-                    url = "${InnerTubeClients.BASE_URL}browse?prettyPrint=false",
-                    spec = InnerTubeClients.WEB_REMIX,
-                    body = payload
-                )
-                val parsed = InnerTubeJsonParser.parseExploreTracks(raw)
-                if (parsed.isNotEmpty()) {
-                    parsed
-                } else {
-                    val fallbackPayload = JSONObject().apply {
-                        put("context", InnerTubeClients.buildContextJson(InnerTubeClients.WEB_REMIX, webRemixVisitorData))
-                        put("browseId", "FEmusic_explore")
+                val now = System.currentTimeMillis()
+                if (!forceRefresh) {
+                    exploreFeaturedCache?.let { cached ->
+                        if (now < cached.expiresAtMs && cached.tracks.isNotEmpty()) {
+                            return@runCatching cached.tracks
+                        }
                     }
-                    val fallbackRaw = executePost(
-                        url = "${InnerTubeClients.BASE_URL}browse?prettyPrint=false",
-                        spec = InnerTubeClients.WEB_REMIX,
-                        body = fallbackPayload
-                    )
-                    InnerTubeJsonParser.parseExploreTracks(fallbackRaw)
                 }
+
+                // Warm visitorData so anonymous YouTube Music browse feeds respond cleanly
+                val visitor = runCatching { ensureVisitorData() }.getOrNull() ?: webRemixVisitorData
+                val browseIds = listOf("FEmusic_charts", "FEmusic_home", "FEmusic_explore")
+                var lastError: Throwable? = null
+                for (browseId in browseIds) {
+                    val tracks = runCatching {
+                        val payload = JSONObject().apply {
+                            put("context", InnerTubeClients.buildContextJson(InnerTubeClients.WEB_REMIX, visitor))
+                            put("browseId", browseId)
+                        }
+                        val raw = executePost(
+                            url = "${InnerTubeClients.BASE_URL}browse?prettyPrint=false",
+                            spec = InnerTubeClients.WEB_REMIX,
+                            body = payload,
+                            visitorIdOverride = visitor
+                        )
+                        InnerTubeJsonParser.parseExploreTracks(raw)
+                    }.onFailure { lastError = it }.getOrNull().orEmpty()
+                    if (tracks.isNotEmpty()) {
+                        exploreFeaturedCache = TimedTracksCache(
+                            tracks = tracks,
+                            expiresAtMs = System.currentTimeMillis() + EXPLORE_CACHE_TTL_MS
+                        )
+                        return@runCatching tracks
+                    }
+                }
+
+                // Resilient fallback: YouTube Music search endpoint stays reliable even when browse feeds are region-filtered
+                val fallbackQueries = listOf("top music hits", "trending songs")
+                for (q in fallbackQueries) {
+                    val searchTracks = search(q, SearchFilter.SONGS, bypassCache = forceRefresh)
+                        .onFailure { lastError = it }
+                        .getOrNull()
+                        .orEmpty()
+                    if (searchTracks.isNotEmpty()) {
+                        exploreFeaturedCache = TimedTracksCache(
+                            tracks = searchTracks,
+                            expiresAtMs = System.currentTimeMillis() + EXPLORE_CACHE_TTL_MS
+                        )
+                        return@runCatching searchTracks
+                    }
+                }
+
+                if (lastError != null) throw lastError!!
+                emptyList()
             }
         }
 
@@ -591,5 +698,13 @@ class InnerTubeClient(
             }
             return responseBody
         }
+    }
+
+    companion object {
+        private const val EXPLORE_CACHE_TTL_MS = 10 * 60_000L
+        private const val SEARCH_CACHE_TTL_MS = 5 * 60_000L
+        private const val SUGGESTIONS_CACHE_TTL_MS = 5 * 60_000L
+        private const val MAX_SEARCH_CACHE_ENTRIES = 60
+        private const val MAX_SUGGESTIONS_CACHE_ENTRIES = 80
     }
 }

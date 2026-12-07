@@ -691,4 +691,140 @@ class Android10CompatibilityTest {
         composeTestRule.waitForIdle()
         assertTrue(committedOrder == null || committedOrder!!.size == 3)
     }
+
+    @Test
+    fun `NowPlayingSheet displays embedded GlassmorphicNowPlayingDock and extracts vibrant album-art palette cleanly`() {
+        val sampleBitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        sampleBitmap.eraseColor(android.graphics.Color.rgb(220, 60, 45))
+        val raw = com.example.ui.theme.ArtworkPaletteExtractor.extractRawColorsFromBitmap(sampleBitmap)
+        assertTrue("Expected vibrant artwork colors extracted from red cover bitmap", raw != null)
+        val adaptedDark = com.example.ui.theme.ArtworkPaletteExtractor.adaptToTheme(
+            raw = raw!!,
+            baseBackground = androidx.compose.ui.graphics.Color(0xFF141413),
+            baseElevated = androidx.compose.ui.graphics.Color(0xFF1E1D1A),
+            isDark = true,
+            isAmoled = false
+        )
+        assertTrue("Expected adapted palette to mark isFromArtwork", adaptedDark.isFromArtwork)
+        sampleBitmap.recycle()
+
+        val track = Track(
+            id = "np_embedded_dock_track",
+            source = TrackSource.YOUTUBE,
+            title = "Crimson Horizon",
+            artist = "Mixa Studio",
+            contentUri = "yt:crimson",
+            durationMs = 215_000L
+        )
+        val playbackState = PlaybackState(
+            currentTrack = track,
+            isPlaying = true,
+            queue = listOf(track),
+            currentIndex = 0,
+            durationMs = 215_000L
+        )
+        val progressFlow = MutableStateFlow(PlaybackProgress(positionMs = 50_000L, durationMs = 215_000L))
+
+        composeTestRule.setContent {
+            SonoraTheme(glassmorphismEnabled = true) {
+                NowPlayingSheet(
+                    playbackState = playbackState,
+                    playbackProgressFlow = progressFlow,
+                    favoriteIds = setOf(track.id),
+                    playlists = emptyList(),
+                    onDismiss = {},
+                    onTogglePlayPause = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onSeekTo = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFavorite = {},
+                    onStartRadio = {},
+                    onOpenQueue = {},
+                    onOpenEqualizer = {},
+                    onAddTrackToPlaylist = { _, _ -> },
+                    onCreatePlaylistAndAdd = { _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("now_playing_hanging_arch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_floating_dock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_embedded_dock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_dock_center_pill").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("now_playing_expanded_queue_section").assertIsDisplayed()
+    }
+
+    @Test
+    fun `GlassmorphicNowPlayingDock survives rapid live-to-track-to-idle transitions and localized glass button presses`() {
+        val liveTrack = Track(
+            id = "live_1",
+            source = TrackSource.DIRECT_STREAM,
+            title = "Live Jazz FLAC",
+            artist = "Radio",
+            contentUri = "https://example.com/live.flac",
+            isLiveStream = true
+        )
+        val normalTrack = Track(
+            id = "song_1",
+            source = TrackSource.LOCAL,
+            title = "Studio Cut",
+            artist = "Artist",
+            contentUri = "file:///studio.flac",
+            durationMs = 180_000L
+        )
+        val stateHolder = mutableStateOf(PlaybackState(currentTrack = liveTrack, isPlaying = true))
+        val progressFlow = MutableStateFlow(PlaybackProgress(positionMs = 12_000L, durationMs = 180_000L))
+        var openedCount = 0
+
+        composeTestRule.setContent {
+            SonoraTheme(glassmorphismEnabled = true) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassmorphicNowPlayingDock(
+                        playbackState = stateHolder.value,
+                        playbackProgressFlow = progressFlow,
+                        favoriteIds = emptySet(),
+                        isAmbientMeshBackdrop = false,
+                        radioContext = null,
+                        onExpandNowPlaying = { openedCount++ },
+                        onTogglePlayPause = {},
+                        onSkipPrevious = {},
+                        onSkipNext = {},
+                        onToggleFavoriteTrack = {},
+                        onOpenQueue = {},
+                        onOpenAddStream = {},
+                        onOpenEqualizer = {}
+                    )
+                    LiquidGlassPrimaryButton(
+                        onClick = {},
+                        modifier = Modifier.testTag("localized_hit_glass_btn")
+                    ) {
+                        Text("Tap Hit Area")
+                    }
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("dock_center_pill").performClick()
+        assertEquals(1, openedCount)
+
+        // Rapidly transition live -> normal song -> idle -> normal song
+        composeTestRule.runOnIdle { stateHolder.value = PlaybackState(currentTrack = normalTrack, isPlaying = false, durationMs = 180_000L) }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle { stateHolder.value = PlaybackState(currentTrack = null, isPlaying = false) }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle { stateHolder.value = PlaybackState(currentTrack = normalTrack, isPlaying = true, durationMs = 180_000L) }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("dock_center_pill").performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
+        assertTrue("Swiping up on center pill must open Now Playing", openedCount >= 2)
+
+        composeTestRule.onNodeWithTag("localized_hit_glass_btn").performClick()
+        composeTestRule.waitForIdle()
+    }
 }

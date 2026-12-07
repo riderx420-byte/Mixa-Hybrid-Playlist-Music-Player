@@ -12,10 +12,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
@@ -52,22 +54,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +92,7 @@ import com.example.ui.theme.MixaHaptics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 
 /**
@@ -118,12 +119,12 @@ data class RadioDockContext(
 
 /**
  * Persistent floating pill-shaped glassmorphic Now Playing control dock used across
- * ALL screens in Mixa (Radio, Library, Explore, Playlists, and Settings).
+ * ALL screens in Mixa (Main, Library, Radio, Playlists, Settings, and inside Now Playing).
  *
- * - Left: Previous, Play/Pause (or Buffering / Retry), Next.
- * - Center: Embedded dark mini-pill with thumbnail, title, subtitle, live waveform,
- *   real-time progress line, swipe-to-skip gesture, tap-to-expand, and overflow actions.
- * - Right: Insert Radio URL (on Radio) or Up Next Queue (other screens), Studio EQ, and Volume HUD.
+ * Crash-safe architecture:
+ * - Unconditional StateFlow collection & guarded Canvas math prevent zero-size / slot-table crashes.
+ * - Unified non-competing gesture handling ensures tapping or swiping up on the center pill
+ *   reliably opens Now Playing without fighting horizontal skip gestures.
  */
 @Composable
 fun GlassmorphicNowPlayingDock(
@@ -140,6 +141,9 @@ fun GlassmorphicNowPlayingDock(
     onOpenQueue: () -> Unit,
     onOpenAddStream: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    isInNowPlayingWindow: Boolean = false,
+    accentOverride: Color? = null,
+    onCollapseNowPlaying: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -147,7 +151,7 @@ fun GlassmorphicNowPlayingDock(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val activeTrack = playbackState.currentTrack
-    val isRadioMode = radioContext != null
+    val isRadioMode = radioContext != null && !isInNowPlayingWindow
 
     val currentRadioSpec = remember(activeTrack?.id, activeTrack?.title, activeTrack?.source) {
         if (activeTrack != null && activeTrack.source == TrackSource.DIRECT_STREAM) {
@@ -160,11 +164,9 @@ fun GlassmorphicNowPlayingDock(
     val tokens = LocalSonoraTokens.current
     val glassEnabled = tokens.glassmorphismEnabled
     val fgPrimary = if (glassEnabled) Color.White else MaterialTheme.colorScheme.onSurface
-    val fgMuted = if (glassEnabled) Color.White.copy(alpha = 0.66f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val accentColor = if (glassEnabled) Color.White else MaterialTheme.colorScheme.primary
+    val fgMuted = if (glassEnabled) Color.White.copy(alpha = 0.68f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val accentColor = accentOverride ?: if (glassEnabled) Color.White else MaterialTheme.colorScheme.primary
 
-    // Always reflect actual playback state whenever any track or radio station is active.
-    // Only fall back to preview radioContext metadata when nothing is loaded yet.
     val isPlayingForDisplay = if (activeTrack != null) {
         playbackState.isPlaying
     } else {
@@ -208,24 +210,31 @@ fun GlassmorphicNowPlayingDock(
     val displayRadioSpec = currentRadioSpec ?: radioContext?.spec
 
     val canPrev = when {
-        radioContext != null && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM) ->
+        radioContext != null && !isInNowPlayingWindow && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM) ->
             radioContext.canNavigatePrev || activeTrack != null
         else -> activeTrack != null
     }
     val canNext = when {
-        radioContext != null && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM) ->
+        radioContext != null && !isInNowPlayingWindow && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM) ->
             radioContext.canNavigateNext || activeTrack != null
         else -> activeTrack != null
     }
 
-    val handlePrev = {
-        if (radioContext != null && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM)) {
+    val latestActiveTrack by rememberUpdatedState(activeTrack)
+    val latestCanPrev by rememberUpdatedState(canPrev)
+    val latestCanNext by rememberUpdatedState(canNext)
+    val latestOnExpandNowPlaying by rememberUpdatedState(onExpandNowPlaying)
+    val latestOnCollapseNowPlaying by rememberUpdatedState(onCollapseNowPlaying)
+    val latestOnOpenQueue by rememberUpdatedState(onOpenQueue)
+
+    val handlePrevAction: () -> Unit = {
+        if (radioContext != null && !isInNowPlayingWindow && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM)) {
             radioContext.onPrev()
         } else {
             onSkipPrevious()
         }
     }
-    val handlePlayPause = {
+    val handlePlayPauseAction: () -> Unit = {
         if (activeTrack != null) {
             onTogglePlayPause()
         } else if (radioContext != null) {
@@ -234,92 +243,64 @@ fun GlassmorphicNowPlayingDock(
             onTogglePlayPause()
         }
     }
-    val handleNext = {
-        if (radioContext != null && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM)) {
+    val handleNextAction: () -> Unit = {
+        if (radioContext != null && !isInNowPlayingWindow && (activeTrack == null || activeTrack.source == TrackSource.DIRECT_STREAM)) {
             radioContext.onNext()
         } else {
             onSkipNext()
         }
     }
-
-    // Center tap always opens Now Playing whenever a track/station is active (including Radio mode!)
-    val handleCenterTap = {
-        when {
-            activeTrack != null -> onExpandNowPlaying()
-            radioContext != null -> radioContext.onPlayPause()
-            else -> onTogglePlayPause()
+    val handleCenterTapAction: () -> Unit = {
+        if (isInNowPlayingWindow) {
+            onOpenQueue()
+        } else {
+            when {
+                activeTrack != null -> onExpandNowPlaying()
+                radioContext != null -> radioContext.onPlayPause()
+                else -> onTogglePlayPause()
+            }
         }
     }
 
-    val dockSpec = if (isAmbientMeshBackdrop) LiquidGlassSpec.AmbientDock else LiquidGlassSpec.Dock
+    val latestHandlePrev by rememberUpdatedState(handlePrevAction)
+    val latestHandleNext by rememberUpdatedState(handleNextAction)
+    val latestHandleCenterTap by rememberUpdatedState(handleCenterTapAction)
 
-    var dragDeltaX by remember { mutableFloatStateOf(0f) }
-    var dragDeltaY by remember { mutableFloatStateOf(0f) }
-    var dragTriggered by remember { mutableStateOf(false) }
-    var verticalExpandTriggered by remember { mutableStateOf(false) }
-    var isDockTouched by remember { mutableStateOf(false) }
+    val dockSpec = if (isAmbientMeshBackdrop || isInNowPlayingWindow) LiquidGlassSpec.AmbientDock else LiquidGlassSpec.Dock
+    val dockTag = if (isInNowPlayingWindow) "now_playing_embedded_dock" else "mini_player_bar"
+    val centerPillTag = if (isInNowPlayingWindow) "now_playing_dock_center_pill" else "dock_center_pill"
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 560.dp)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                        isDockTouched = event.changes.any { it.pressed }
-                    }
-                }
-            }
-            .pointerInput(activeTrack?.id) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        dragDeltaY = 0f
-                        verticalExpandTriggered = false
-                    },
-                    onVerticalDrag = { _, dragAmount ->
-                        if (verticalExpandTriggered) return@detectVerticalDragGestures
-                        dragDeltaY += dragAmount
-                        if (dragDeltaY < -36f && activeTrack != null) {
-                            verticalExpandTriggered = true
-                            MixaHaptics.confirm(view)
-                            onExpandNowPlaying()
-                        }
-                    },
-                    onDragEnd = {
-                        dragDeltaY = 0f
-                        verticalExpandTriggered = false
-                    },
-                    onDragCancel = {
-                        dragDeltaY = 0f
-                        verticalExpandTriggered = false
-                    }
-                )
-            }
             .liquidGlassSurface(
                 spec = dockSpec,
                 cornerRadius = 999.dp,
-                isPressed = isDockTouched,
+                isPressed = false,
                 isSelected = false,
-                elevation = if (!glassEnabled) 2.dp else if (isAmbientMeshBackdrop) 10.dp else 14.dp
+                enableLensDistortion = !isInNowPlayingWindow,
+                elevation = if (!glassEnabled) 2.dp else if (isAmbientMeshBackdrop || isInNowPlayingWindow) 8.dp else 14.dp
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .testTag("mini_player_bar")
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .testTag(dockTag)
     ) {
+        val showVolumeButton = maxWidth >= 370.dp
+        val showEqButton = maxWidth >= 336.dp
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             // Left Section: Previous, Play/Pause, Next
             DockIconButton(
                 onClick = {
                     MixaHaptics.tap(view)
-                    handlePrev()
+                    handlePrevAction()
                 },
                 enabled = canPrev,
                 contentDescription = if (isRadioMode) "Previous radio station" else "Previous track",
-                modifier = Modifier.testTag("radio_dock_prev")
+                modifier = Modifier.testTag(if (isInNowPlayingWindow) "now_playing_dock_prev" else "radio_dock_prev")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.FastRewind,
@@ -332,14 +313,14 @@ fun GlassmorphicNowPlayingDock(
             DockIconButton(
                 onClick = {
                     MixaHaptics.confirm(view)
-                    handlePlayPause()
+                    handlePlayPauseAction()
                 },
                 contentDescription = when {
                     hasErrorForDisplay -> "Retry stream"
                     isPlayingForDisplay -> "Pause"
                     else -> "Play"
                 },
-                modifier = Modifier.testTag("mini_player_play_pause")
+                modifier = Modifier.testTag(if (isInNowPlayingWindow) "now_playing_dock_play_pause" else "mini_player_play_pause")
             ) {
                 when {
                     isBufferingForDisplay -> {
@@ -371,11 +352,11 @@ fun GlassmorphicNowPlayingDock(
             DockIconButton(
                 onClick = {
                     MixaHaptics.tap(view)
-                    handleNext()
+                    handleNextAction()
                 },
                 enabled = canNext,
                 contentDescription = if (isRadioMode) "Next radio station" else "Next track",
-                modifier = Modifier.testTag("mini_player_next_button")
+                modifier = Modifier.testTag(if (isInNowPlayingWindow) "now_playing_dock_next" else "mini_player_next_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.FastForward,
@@ -385,15 +366,14 @@ fun GlassmorphicNowPlayingDock(
                 )
             }
 
-            // Center Embedded Darker Mini-Pill
-            val swipeKey = activeTrack?.id ?: radioContext?.station?.id ?: "idle"
+            // Center Embedded Darker Mini-Pill with non-competing tap + directional swipe
             val centerPillBg = if (glassEnabled) {
-                Color.Black.copy(alpha = if (isAmbientMeshBackdrop) 0.50f else 0.58f)
+                Color.Black.copy(alpha = if (isAmbientMeshBackdrop || isInNowPlayingWindow) 0.46f else 0.56f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainer
             }
             val centerPillBorder = if (glassEnabled) {
-                Color.White.copy(alpha = 0.11f)
+                (accentOverride ?: Color.White).copy(alpha = if (accentOverride != null) 0.24f else 0.12f)
             } else {
                 MaterialTheme.colorScheme.outlineVariant
             }
@@ -405,47 +385,73 @@ fun GlassmorphicNowPlayingDock(
                     .background(centerPillBg)
                     .drawWithContent {
                         drawContent()
-                        drawRoundRect(
-                            color = centerPillBorder,
-                            cornerRadius = CornerRadius(13.dp.toPx(), 13.dp.toPx()),
-                            style = Stroke(width = 0.8.dp.toPx())
-                        )
+                        if (size.width > 1f && size.height > 1f) {
+                            drawRoundRect(
+                                color = centerPillBorder,
+                                cornerRadius = CornerRadius(13.dp.toPx(), 13.dp.toPx()),
+                                style = Stroke(width = 0.8.dp.toPx())
+                            )
+                        }
                     }
-                    .pointerInput(swipeKey, canPrev, canNext) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                dragDeltaX = 0f
-                                dragTriggered = false
-                                MixaHaptics.gestureStart(view)
-                            },
-                            onHorizontalDrag = { _, dragAmount ->
-                                if (dragTriggered) return@detectHorizontalDragGestures
-                                dragDeltaX += dragAmount
-                                if (dragDeltaX < -58f && canNext) {
-                                    dragTriggered = true
-                                    MixaHaptics.confirm(view)
-                                    handleNext()
-                                } else if (dragDeltaX > 58f && canPrev) {
-                                    dragTriggered = true
-                                    MixaHaptics.confirm(view)
-                                    handlePrev()
+                    .pointerInput(isInNowPlayingWindow) {
+                        val slop = viewConfiguration.touchSlop.coerceAtLeast(12f)
+                        val verticalTriggerPx = 34.dp.toPx()
+                        val horizontalTriggerPx = 54.dp.toPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startPos = down.position
+                            var triggered = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
+                                if (!change.pressed) break
+                                if (triggered) continue
+
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+                                val absDx = abs(dx)
+                                val absDy = abs(dy)
+
+                                if (absDy > slop && absDy > absDx * 1.2f) {
+                                    if (dy < -verticalTriggerPx) {
+                                        triggered = true
+                                        change.consume()
+                                        if (isInNowPlayingWindow) {
+                                            MixaHaptics.confirm(view)
+                                            latestOnOpenQueue()
+                                        } else if (latestActiveTrack != null) {
+                                            MixaHaptics.confirm(view)
+                                            latestOnExpandNowPlaying()
+                                        }
+                                    } else if (dy > verticalTriggerPx && isInNowPlayingWindow) {
+                                        triggered = true
+                                        change.consume()
+                                        MixaHaptics.tap(view)
+                                        latestOnCollapseNowPlaying?.invoke()
+                                    }
+                                } else if (absDx > slop && absDx > absDy * 1.2f) {
+                                    if (dx < -horizontalTriggerPx && latestCanNext) {
+                                        triggered = true
+                                        change.consume()
+                                        MixaHaptics.confirm(view)
+                                        latestHandleNext()
+                                    } else if (dx > horizontalTriggerPx && latestCanPrev) {
+                                        triggered = true
+                                        change.consume()
+                                        MixaHaptics.confirm(view)
+                                        latestHandlePrev()
+                                    }
                                 }
-                            },
-                            onDragEnd = {
-                                dragDeltaX = 0f
-                                dragTriggered = false
-                            },
-                            onDragCancel = {
-                                dragDeltaX = 0f
-                                dragTriggered = false
                             }
-                        )
+                        }
                     }
                     .clickable {
                         MixaHaptics.confirm(view)
-                        handleCenterTap()
+                        latestHandleCenterTap()
                     }
-                    .testTag("dock_center_pill")
+                    .testTag(centerPillTag)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -455,7 +461,6 @@ fun GlassmorphicNowPlayingDock(
                             .fillMaxWidth()
                             .padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 5.dp)
                     ) {
-                        // Thumbnail: Track Artwork -> Radio Archetype Gradient -> Mixa Emblem
                         when {
                             !displayArtworkUri.isNullOrBlank() -> {
                                 TrackArtwork(
@@ -538,7 +543,7 @@ fun GlassmorphicNowPlayingDock(
                                         MixaHaptics.tap(view)
                                         menuExpanded = true
                                     }
-                                    .testTag("radio_dock_menu"),
+                                    .testTag(if (isInNowPlayingWindow) "now_playing_dock_menu" else "radio_dock_menu"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -553,7 +558,17 @@ fun GlassmorphicNowPlayingDock(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false }
                             ) {
-                                if (radioContext != null) {
+                                if (isInNowPlayingWindow && onCollapseNowPlaying != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Minimize Player") },
+                                        leadingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onCollapseNowPlaying()
+                                        }
+                                    )
+                                }
+                                if (radioContext != null && !isInNowPlayingWindow) {
                                     if (activeTrack != null) {
                                         DropdownMenuItem(
                                             text = { Text("Open Now Playing") },
@@ -636,14 +651,16 @@ fun GlassmorphicNowPlayingDock(
                                 } else {
                                     if (activeTrack != null) {
                                         val isFav = activeTrack.id in favoriteIds || activeTrack.isFavorite
-                                        DropdownMenuItem(
-                                            text = { Text("Open Now Playing") },
-                                            leadingIcon = { Icon(Icons.Rounded.OpenInFull, contentDescription = null) },
-                                            onClick = {
-                                                menuExpanded = false
-                                                onExpandNowPlaying()
-                                            }
-                                        )
+                                        if (!isInNowPlayingWindow) {
+                                            DropdownMenuItem(
+                                                text = { Text("Open Now Playing") },
+                                                leadingIcon = { Icon(Icons.Rounded.OpenInFull, contentDescription = null) },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onExpandNowPlaying()
+                                                }
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text(if (isFav) "Remove Favorite" else "Favorite Track") },
                                             leadingIcon = {
@@ -725,7 +742,7 @@ fun GlassmorphicNowPlayingDock(
                         onOpenQueue()
                     },
                     contentDescription = "Open Up Next queue",
-                    modifier = Modifier.testTag("mini_player_queue_button")
+                    modifier = Modifier.testTag(if (isInNowPlayingWindow) "now_playing_dock_queue" else "mini_player_queue_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
@@ -736,43 +753,47 @@ fun GlassmorphicNowPlayingDock(
                 }
             }
 
-            DockIconButton(
-                onClick = {
-                    MixaHaptics.tap(view)
-                    onOpenEqualizer()
-                },
-                contentDescription = "Open Studio Equalizer",
-                modifier = Modifier.testTag("radio_dock_eq")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = null,
-                    tint = fgPrimary.copy(alpha = 0.82f),
-                    modifier = Modifier.size(18.dp)
-                )
+            if (showEqButton) {
+                DockIconButton(
+                    onClick = {
+                        MixaHaptics.tap(view)
+                        onOpenEqualizer()
+                    },
+                    contentDescription = "Open Studio Equalizer",
+                    modifier = Modifier.testTag(if (isInNowPlayingWindow) "now_playing_dock_eq" else "radio_dock_eq")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = fgPrimary.copy(alpha = 0.82f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
-            DockIconButton(
-                onClick = {
-                    MixaHaptics.tap(view)
-                    runCatching {
-                        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                        audioManager?.adjustStreamVolume(
-                            AudioManager.STREAM_MUSIC,
-                            AudioManager.ADJUST_SAME,
-                            AudioManager.FLAG_SHOW_UI
-                        )
-                    }
-                },
-                contentDescription = "Adjust media volume",
-                modifier = Modifier.testTag("radio_dock_volume")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = null,
-                    tint = fgPrimary.copy(alpha = 0.82f),
-                    modifier = Modifier.size(18.dp)
-                )
+            if (showVolumeButton) {
+                DockIconButton(
+                    onClick = {
+                        MixaHaptics.tap(view)
+                        runCatching {
+                            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                            audioManager?.adjustStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                AudioManager.ADJUST_SAME,
+                                AudioManager.FLAG_SHOW_UI
+                            )
+                        }
+                    },
+                    contentDescription = "Adjust media volume",
+                    modifier = Modifier.testTag(if (isInNowPlayingWindow) "now_playing_dock_volume" else "radio_dock_volume")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        tint = fgPrimary.copy(alpha = 0.82f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
@@ -788,24 +809,28 @@ private fun DockMiniProgressBar(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val fraction = if (!hasTrack) {
-        0f
-    } else if (isLiveMode) {
-        if (isPlaying) 0.58f else 0.30f
-    } else {
-        val progressState by playbackProgressFlow.collectAsStateWithLifecycle()
-        val duration = progressState.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
-        if (duration > 0L) {
-            (progressState.positionMs.toFloat() / duration.toFloat()).coerceIn(0.02f, 1f)
-        } else {
-            0.08f
+    // Always collect unconditionally so switching live/track/idle never churns lifecycle observers
+    val progressState by playbackProgressFlow.collectAsStateWithLifecycle()
+
+    val fraction = when {
+        !hasTrack -> 0f
+        isLiveMode -> if (isPlaying) 0.58f else 0.30f
+        else -> {
+            val duration = progressState.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+            if (duration > 0L) {
+                (progressState.positionMs.toFloat() / duration.toFloat()).coerceIn(0.02f, 1f)
+            } else {
+                0.08f
+            }
         }
     }
 
     Canvas(modifier = modifier) {
-        val y = size.height / 2f
-        val stroke = size.height
-        // Track rail
+        if (size.width <= 1f || size.height <= 0.5f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val y = size.height * 0.5f
+        val stroke = size.height.coerceAtLeast(1f)
         drawLine(
             color = Color.White.copy(alpha = 0.14f),
             start = Offset(0f, y),
@@ -813,22 +838,32 @@ private fun DockMiniProgressBar(
             strokeWidth = stroke,
             cap = StrokeCap.Round
         )
-        if (fraction > 0f) {
-            val fillWidth = (size.width * fraction).coerceAtLeast(stroke)
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.60f),
-                        accentColor.copy(alpha = 0.92f)
+        if (fraction > 0f && fraction.isFinite()) {
+            val fillWidth = (size.width * fraction).coerceIn(stroke.coerceAtMost(size.width), size.width)
+            if (fillWidth > 1f) {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.62f),
+                            accentColor.copy(alpha = 0.94f)
+                        ),
+                        startX = 0f,
+                        endX = fillWidth
                     ),
-                    startX = 0f,
-                    endX = fillWidth
-                ),
-                start = Offset(0f, y),
-                end = Offset(fillWidth, y),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
+                    start = Offset(0f, y),
+                    end = Offset(fillWidth, y),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+            } else {
+                drawLine(
+                    color = accentColor.copy(alpha = 0.92f),
+                    start = Offset(0f, y),
+                    end = Offset(fillWidth, y),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+            }
         }
     }
 }
@@ -843,8 +878,7 @@ private fun DockIconButton(
 ) {
     Box(
         modifier = modifier
-            .size(34.dp)
-            .minimumInteractiveComponentSize()
+            .size(width = 34.dp, height = 44.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -859,40 +893,73 @@ private fun DockWaveformGlyph(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    val phase = if (isLive) {
-        val transition = rememberInfiniteTransition(label = "dock_wave")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "dock_wave_phase"
-        )
-        value
+    if (isLive) {
+        LiveDockWaveformGlyph(accent = accent, modifier = modifier)
     } else {
-        0f
+        StaticDockWaveformGlyph(modifier = modifier)
     }
+}
+
+@Composable
+private fun LiveDockWaveformGlyph(
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "dock_wave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dock_wave_phase"
+    )
 
     Canvas(modifier = modifier) {
+        if (size.width <= 1f || size.height <= 1f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
         val barCount = 5
         val spacing = size.width / (barCount + 1)
-        val midY = size.height / 2f
-        val staticHeights = floatArrayOf(0.32f, 0.72f, 1.0f, 0.62f, 0.36f)
+        val midY = size.height * 0.5f
+        val strokeW = 1.6.dp.toPx()
         for (i in 0 until barCount) {
-            val hFrac = if (isLive) {
-                (0.28f + 0.68f * ((sin(phase + i * 1.15f) + 1f) * 0.5f)).coerceIn(0.22f, 1f)
-            } else {
-                staticHeights[i]
-            }
+            val hFrac = (0.28f + 0.68f * ((sin(phase + i * 1.15f) + 1f) * 0.5f)).coerceIn(0.22f, 1f)
             val halfH = (size.height * hFrac) * 0.5f
             val x = spacing * (i + 1)
             drawLine(
-                color = if (isLive) accent else Color.White.copy(alpha = 0.72f),
+                color = accent,
                 start = Offset(x, midY - halfH),
                 end = Offset(x, midY + halfH),
-                strokeWidth = 1.6.dp.toPx(),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun StaticDockWaveformGlyph(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        if (size.width <= 1f || size.height <= 1f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val barCount = 5
+        val spacing = size.width / (barCount + 1)
+        val midY = size.height * 0.5f
+        val strokeW = 1.6.dp.toPx()
+        val staticHeights = floatArrayOf(0.32f, 0.72f, 1.0f, 0.62f, 0.36f)
+        for (i in 0 until barCount) {
+            val halfH = (size.height * staticHeights[i]) * 0.5f
+            val x = spacing * (i + 1)
+            drawLine(
+                color = Color.White.copy(alpha = 0.72f),
+                start = Offset(x, midY - halfH),
+                end = Offset(x, midY + halfH),
+                strokeWidth = strokeW,
                 cap = StrokeCap.Round
             )
         }

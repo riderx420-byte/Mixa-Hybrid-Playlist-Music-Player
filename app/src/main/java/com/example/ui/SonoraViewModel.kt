@@ -326,8 +326,8 @@ class SonoraViewModel(
                 val enabledIds = enabledExts.map { it.id }
                 val previousEnabledIds = lastEnabledExtensionIds
                 lastEnabledExtensionIds = enabledIds
-                if (hasLoadedMainOnce && previousEnabledIds != null && enabledIds != previousEnabledIds) {
-                    loadMainPlatformShelves()
+                if (hasLoadedMainOnce && enabledIds != previousEnabledIds && (previousEnabledIds != null || enabledIds.isNotEmpty())) {
+                    loadMainPlatformShelves(forceRefresh = false)
                 }
             }
         }
@@ -620,13 +620,18 @@ class SonoraViewModel(
     }
 
     fun ensureMainShelvesLoaded() {
-        if (!hasLoadedMainOnce) {
+        val current = _mainHubUiState.value
+        val hasAnyRemoteTracks = current.shelves.any {
+            (it.platformId == "youtube_music" || (it.platformId != "live_radio" && it.platformId != "local_device")) &&
+                it.tracks.isNotEmpty()
+        }
+        if (!hasLoadedMainOnce || (!hasAnyRemoteTracks && !current.isRefreshing)) {
             hasLoadedMainOnce = true
-            loadMainPlatformShelves()
+            loadMainPlatformShelves(forceRefresh = false)
         }
     }
 
-    fun loadMainPlatformShelves() {
+    fun loadMainPlatformShelves(forceRefresh: Boolean = false) {
         hasLoadedMainOnce = true
         mainHubJob?.cancel()
         mainHubJob = viewModelScope.launch {
@@ -637,7 +642,24 @@ class SonoraViewModel(
             val localSongs = libraryUiState.value.localTracks.take(10)
             val previousShelves = _mainHubUiState.value.shelves.associateBy { it.platformId }
 
-            // Seed immediate placeholders for remote platforms + instant local/radio shelves
+            // Instant warm hydration from Room cache so Main never sits empty on startup
+            val cachedYtTracks = previousShelves["youtube_music"]?.tracks
+                ?.takeIf { it.isNotEmpty() }
+                ?: libraryUiState.value.cachedYoutubeTracks.take(12).takeIf { it.isNotEmpty() }
+                ?: repository.getCachedYoutubeTracksSnapshot(limit = 12)
+
+            val cachedExtById = enabledExtensions.associate { ext ->
+                val warm = previousShelves[ext.id]?.tracks
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: libraryUiState.value.cachedExtensionTracks
+                        .filter { it.extensionId == ext.id }
+                        .take(12)
+                        .takeIf { it.isNotEmpty() }
+                    ?: repository.getCachedExtensionTracksSnapshot(ext.id, limit = 12)
+                ext.id to warm
+            }
+
+            // Seed immediate shelves with cached tracks + instant local/radio shelves
             val initialShelves = buildList {
                 add(
                     PlatformShowcaseShelf(
@@ -645,19 +667,20 @@ class SonoraViewModel(
                         platformName = "YouTube Music",
                         badgeLabel = "Native",
                         subtitle = "Trending & curated picks",
-                        tracks = previousShelves["youtube_music"]?.tracks.orEmpty(),
-                        isLoading = true
+                        tracks = cachedYtTracks,
+                        isLoading = cachedYtTracks.isEmpty() || forceRefresh
                     )
                 )
                 enabledExtensions.forEach { ext ->
+                    val warmExt = cachedExtById[ext.id].orEmpty()
                     add(
                         PlatformShowcaseShelf(
                             platformId = ext.id,
                             platformName = ext.name,
                             badgeLabel = if (ext.manifest.isMetadataOnly) "ISRC" else "Direct",
                             subtitle = "Highlights from ${ext.name}",
-                            tracks = previousShelves[ext.id]?.tracks.orEmpty(),
-                            isLoading = true
+                            tracks = warmExt,
+                            isLoading = warmExt.isEmpty() || forceRefresh
                         )
                     )
                 }
@@ -693,12 +716,12 @@ class SonoraViewModel(
             )
 
             val distinctDiscoveryQueries = listOf(
+                "top hits",
+                "indie pop",
                 "electronic chill",
-                "indie pop hits",
                 "acoustic session",
-                "modern jazz lounge",
-                "synthwave night",
-                "ambient cinema"
+                "modern jazz",
+                "synthwave"
             )
 
             fun updateShelfProgressively(updatedShelf: PlatformShowcaseShelf) {
@@ -714,8 +737,13 @@ class SonoraViewModel(
                     }
                     val finalTracks = if (distinctTracks.size >= 2) distinctTracks else updatedShelf.tracks
                     val finalShelf = updatedShelf.copy(tracks = finalTracks)
-                    val replaced = current.shelves.map { existing ->
-                        if (existing.platformId == finalShelf.platformId) finalShelf else existing
+                    val exists = current.shelves.any { it.platformId == finalShelf.platformId }
+                    val replaced = if (exists) {
+                        current.shelves.map { existing ->
+                            if (existing.platformId == finalShelf.platformId) finalShelf else existing
+                        }
+                    } else {
+                        listOf(finalShelf) + current.shelves
                     }
                     current.copy(shelves = replaced)
                 }
@@ -723,32 +751,45 @@ class SonoraViewModel(
 
             try {
                 supervisorScope {
-                    // 1. YouTube Music shelf — loads independently with a hard timeout
+                    // 1. YouTube Music shelf — multi-fallback fetch + Room caching
                     launch(Dispatchers.IO) {
                         var errorMsg: String? = null
-                        val tracks = runCatching {
-                            withTimeoutOrNull(12_000L) {
-                                val featured = repository.getExploreFeatured()
+                        val fetched = runCatching {
+                            withTimeoutOrNull(16_000L) {
+                                val featured = repository.getExploreFeatured(forceRefresh = forceRefresh)
                                 val primary = featured.getOrNull().orEmpty()
                                 if (primary.isNotEmpty()) {
                                     primary
                                 } else {
                                     errorMsg = featured.exceptionOrNull()?.localizedMessage
-                                    repository.searchYouTubeMusic(
+                                    val firstFallback = repository.searchYouTubeMusic(
                                         query = "trending hits",
                                         filter = SearchFilter.SONGS,
                                         saveHistory = false
-                                    ).getOrNull().orEmpty()
+                                    ).onFailure { errorMsg = it.localizedMessage }.getOrNull().orEmpty()
+                                    if (firstFallback.isNotEmpty()) {
+                                        firstFallback
+                                    } else {
+                                        repository.searchYouTubeMusic(
+                                            query = "popular music",
+                                            filter = SearchFilter.SONGS,
+                                            saveHistory = false
+                                        ).onFailure { errorMsg = it.localizedMessage }.getOrNull().orEmpty()
+                                    }
                                 }
                             }
                         }.onFailure { err ->
                             errorMsg = err.localizedMessage
                         }.getOrNull()
 
-                        val resolvedTracks = tracks.orEmpty()
+                        val freshTracks = fetched.orEmpty().take(12)
+                        if (freshTracks.isNotEmpty()) {
+                            runCatching { repository.cacheTracksMetadata(freshTracks) }
+                        }
+                        val resolvedTracks = if (freshTracks.isNotEmpty()) freshTracks else cachedYtTracks
                         val finalError = when {
                             resolvedTracks.isNotEmpty() -> null
-                            tracks == null && errorMsg == null -> "YouTube Music took too long to respond. Tap Retry."
+                            fetched == null && errorMsg == null -> "YouTube Music took too long to respond. Tap Retry."
                             else -> errorMsg ?: "Could not load YouTube Music picks right now."
                         }
                         updateShelfProgressively(
@@ -756,22 +797,24 @@ class SonoraViewModel(
                                 platformId = "youtube_music",
                                 platformName = "YouTube Music",
                                 badgeLabel = "Native",
-                                subtitle = "Trending & curated picks",
-                                tracks = resolvedTracks.take(12),
+                                subtitle = if (freshTracks.isNotEmpty()) "Trending & curated picks" else "Saved YouTube highlights",
+                                tracks = resolvedTracks,
                                 isLoading = false,
                                 errorMessage = finalError
                             )
                         )
                     }
 
-                    // 2. Enabled .sflx extension shelves — each isolated with its own timeout & error guard
+                    // 2. Enabled .sflx extension shelves — isolated per-provider fetch + Room caching
                     enabledExtensions.forEachIndexed { idx, ext ->
                         launch(Dispatchers.IO) {
                             val seedQuery = distinctDiscoveryQueries[idx % distinctDiscoveryQueries.size]
+                            val fallbackQuery = distinctDiscoveryQueries[(idx + 2) % distinctDiscoveryQueries.size]
+                            val warmExt = cachedExtById[ext.id].orEmpty()
                             var errorMsg: String? = null
-                            val tracks = runCatching {
-                                withTimeoutOrNull(12_000L) {
-                                    val featuredRes = repository.getExtensionFeatured(ext.id)
+                            val fetched = runCatching {
+                                withTimeoutOrNull(15_000L) {
+                                    val featuredRes = repository.getExtensionFeatured(ext.id, forceRefresh = forceRefresh)
                                     val featuredTracks = featuredRes.getOrNull().orEmpty()
                                     if (featuredTracks.size >= 4) {
                                         featuredTracks
@@ -782,18 +825,32 @@ class SonoraViewModel(
                                             query = seedQuery,
                                             filter = SearchFilter.SONGS,
                                             saveHistory = false
-                                        ).getOrNull().orEmpty()
-                                        (featuredTracks + searchTracks).distinctBy { it.id }
+                                        ).onFailure { errorMsg = it.localizedMessage }.getOrNull().orEmpty()
+                                        val combined = (featuredTracks + searchTracks).distinctBy { it.id }
+                                        if (combined.isNotEmpty()) {
+                                            combined
+                                        } else {
+                                            repository.searchExtensionCatalog(
+                                                extensionId = ext.id,
+                                                query = fallbackQuery,
+                                                filter = SearchFilter.SONGS,
+                                                saveHistory = false
+                                            ).onFailure { errorMsg = it.localizedMessage }.getOrNull().orEmpty()
+                                        }
                                     }
                                 }
                             }.onFailure { err ->
                                 errorMsg = err.localizedMessage
                             }.getOrNull()
 
-                            val resolvedTracks = tracks.orEmpty()
+                            val freshTracks = fetched.orEmpty().take(12)
+                            if (freshTracks.isNotEmpty()) {
+                                runCatching { repository.cacheTracksMetadata(freshTracks) }
+                            }
+                            val resolvedTracks = if (freshTracks.isNotEmpty()) freshTracks else warmExt
                             val finalError = when {
                                 resolvedTracks.isNotEmpty() -> null
-                                tracks == null && errorMsg == null -> "${ext.name} timed out. Tap Retry."
+                                fetched == null && errorMsg == null -> "${ext.name} timed out. Tap Retry."
                                 else -> errorMsg ?: "No tracks returned from ${ext.name}."
                             }
                             updateShelfProgressively(
@@ -801,8 +858,8 @@ class SonoraViewModel(
                                     platformId = ext.id,
                                     platformName = ext.name,
                                     badgeLabel = if (ext.manifest.isMetadataOnly) "ISRC" else "Direct",
-                                    subtitle = "Fresh picks from ${ext.name}",
-                                    tracks = resolvedTracks.take(12),
+                                    subtitle = if (freshTracks.isNotEmpty()) "Fresh picks from ${ext.name}" else "Saved highlights from ${ext.name}",
+                                    tracks = resolvedTracks,
                                     isLoading = false,
                                     errorMessage = finalError
                                 )

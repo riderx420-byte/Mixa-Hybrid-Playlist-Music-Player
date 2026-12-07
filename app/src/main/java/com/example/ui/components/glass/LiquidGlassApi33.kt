@@ -28,9 +28,11 @@ uniform float uGlareIntensity;
 uniform float uGlareAngleRad;
 uniform float uDispersion;
 uniform float uPressBoost;
-uniform float uActiveFocus;
+uniform float uSelectBoost;
 uniform float2 uLightPos;
 uniform float uMotionEnergy;
+uniform float2 uTouchPos;
+uniform float uHasTouch;
 
 float sdRoundedBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + float2(r);
@@ -47,7 +49,8 @@ float2 calcNormal(float2 p, float2 b, float r) {
 }
 
 half4 main(float2 fragCoord) {
-    float2 halfSize = uSize * 0.5;
+    float2 safeSize = max(uSize, float2(2.0));
+    float2 halfSize = safeSize * 0.5;
     float2 p = fragCoord - halfSize;
     float r = min(uCornerRadius, min(halfSize.x, halfSize.y));
 
@@ -63,25 +66,40 @@ half4 main(float2 fragCoord) {
 
     float2 n = calcNormal(p, halfSize, r);
 
-    // Motion & light vector ONLY influence the shader when this button is selected or touched
-    float activeMotion = uMotionEnergy * uActiveFocus;
-    float2 activeLight = uLightPos * uActiveFocus;
-    float2 lightDir = normalize(float2(cos(uGlareAngleRad), sin(uGlareAngleRad)) + activeLight * 0.58);
-    float focusBoost = 1.0 + uActiveFocus * 0.38 + activeMotion * 0.45 + uPressBoost * 0.35;
+    // Localized radial falloff around the exact finger hit area (fades smoothly across the rest of the button)
+    float2 touchOrigin = mix(halfSize, uTouchPos, uHasTouch);
+    float hitRadius = max(min(safeSize.x, safeSize.y) * 0.92, max(safeSize.x, safeSize.y) * 0.34);
+    float2 hitDelta = (fragCoord - touchOrigin) / max(hitRadius, 22.0);
+    float hitDistSq = dot(hitDelta, hitDelta);
+    float hitCore = exp(-hitDistSq * 3.2);
+    float hitSoft = exp(-hitDistSq * 1.15);
+    float localizedPress = uPressBoost * hitSoft;
 
-    // 1. Crisp monochrome Fresnel rim
-    float fresnel = pow(edgeT, uFresnelPower) * uFresnelIntensity * (1.0 + 0.28 * uActiveFocus + 0.20 * activeMotion);
+    // Effective local activation: selected state illuminates subtly across rim, press illuminates strictly around hit area
+    float localActive = clamp(max(uSelectBoost, localizedPress), 0.0, 1.0);
+    float activeMotion = uMotionEnergy * uSelectBoost;
+    float2 activeLight = uLightPos * uSelectBoost;
+    float2 pressDir = normalize(touchOrigin - halfSize + float2(0.001, -0.001));
+    float2 lightDir = normalize(
+        float2(cos(uGlareAngleRad), sin(uGlareAngleRad)) +
+        activeLight * 0.52 +
+        pressDir * (0.45 * localizedPress)
+    );
+    float focusBoost = 1.0 + uSelectBoost * 0.30 + activeMotion * 0.35 + localizedPress * 0.65;
 
-    // 2. Dual-arc specular glare (static when resting, reactive when selected/touched)
+    // 1. Crisp monochrome Fresnel rim (localized brightening near hit point)
+    float fresnel = pow(edgeT, uFresnelPower) * uFresnelIntensity * (1.0 + 0.22 * uSelectBoost + 0.55 * localizedPress);
+
+    // 2. Dual-arc specular glare (resting static; intensifies right around hit area on press)
     float glareAlign = dot(n, lightDir);
     float primaryGlare = pow(max(glareAlign, 0.0), 2.7) * pow(edgeT, 1.45);
-    float opposingGlare = pow(max(-glareAlign, 0.0), 3.4) * pow(edgeT, 2.0) * 0.44;
+    float opposingGlare = pow(max(-glareAlign, 0.0), 3.4) * pow(edgeT, 2.0) * 0.38;
     float glare = (primaryGlare + opposingGlare) * uGlareIntensity * focusBoost;
 
-    // 3. Prominent 3-channel RGB chromatic aberration ONLY on selected or touched buttons
+    // 3. 3-channel RGB chromatic aberration localized around the touch hit area (or rim when selected)
     float3 chromatic = float3(0.0);
-    if (uActiveFocus > 0.005) {
-        float caShift = (2.1 + 2.6 * uActiveFocus + 1.5 * uPressBoost + 1.1 * activeMotion) * uDispersion;
+    if (localActive > 0.008) {
+        float caShift = (1.8 + 2.2 * localActive + 1.4 * uPressBoost * hitCore) * uDispersion;
         float2 shiftVec = normalize(n * 0.78 + lightDir * 0.22);
         float2 orthoVec = float2(-shiftVec.y, shiftVec.x);
 
@@ -93,43 +111,41 @@ half4 main(float2 fragCoord) {
         float rimG = smoothstep(bezel * 0.72, 0.2, max(-dG, 0.0)) * smoothstep(-0.8, 0.5, -dG);
         float rimB = smoothstep(bezel * 0.85, 0.2, max(-dB, 0.0)) * smoothstep(-0.8, 0.5, -dB);
 
-        float spectralAxis = dot(n, normalize(float2(0.74, -0.67) + activeLight * 0.45));
+        float spectralAxis = dot(n, normalize(float2(0.74, -0.67) + activeLight * 0.40));
         float rWeight = 0.55 + 0.45 * max(spectralAxis, 0.0);
         float gWeight = 0.42 + 0.58 * (1.0 - abs(spectralAxis));
         float bWeight = 0.55 + 0.45 * max(-spectralAxis, 0.0);
 
-        float caBand = pow(edgeT, 1.15) * (0.58 + 0.42 * abs(glareAlign));
-        float caStrength = uActiveFocus * uDispersion * (0.78 + 0.48 * uPressBoost + 0.35 * activeMotion);
+        float caBand = pow(edgeT, 1.15) * (0.55 + 0.45 * abs(glareAlign));
+        float caStrength = localActive * uDispersion * (0.72 + 0.55 * localizedPress);
 
-        float3 redChannel = float3(1.00, 0.14, 0.28) * (rimR * rWeight);
-        float3 greenChannel = float3(0.14, 1.00, 0.52) * (rimG * gWeight * 0.76);
-        float3 blueChannel = float3(0.16, 0.62, 1.00) * (rimB * bWeight);
+        float3 redChannel = float3(1.00, 0.16, 0.30) * (rimR * rWeight);
+        float3 greenChannel = float3(0.16, 1.00, 0.54) * (rimG * gWeight * 0.74);
+        float3 blueChannel = float3(0.18, 0.64, 1.00) * (rimB * bWeight);
         chromatic = (redChannel + greenChannel + blueChannel) * caBand * caStrength;
     }
 
-    // 4. Moving internal caustic backlight ONLY on selected/touched buttons
-    float backRefraction = 0.0;
-    float3 backTint = float3(0.0);
-    if (uActiveFocus > 0.005) {
-        float2 lightCenter = activeLight * halfSize * 0.74;
+    // 4. Touch-localized internal light bloom (bright at finger hit point, fades smoothly across rest of button)
+    float pressGlow = uPressBoost * (0.34 * hitCore + 0.14 * hitSoft);
+    float3 pressTint = float3(1.0, 0.99, 0.98) * pressGlow;
+
+    // Subtle moving internal caustic ONLY for selected chips/tabs
+    float selectCaustic = 0.0;
+    if (uSelectBoost > 0.01) {
+        float2 lightCenter = activeLight * halfSize * 0.70;
         float2 rel = (p - lightCenter) / max(halfSize, float2(1.0));
         float lightDist = length(rel * float2(0.75, 1.25));
-        backRefraction = exp(-lightDist * lightDist * 2.1) * uActiveFocus * (0.08 + 0.14 * activeMotion + 0.10 * uPressBoost);
-        backTint = float3(
-            backRefraction * (1.0 + 0.35 * max(rel.x, 0.0)),
-            backRefraction * (0.98 + 0.16 * (1.0 - abs(rel.x))),
-            backRefraction * (1.0 + 0.38 * max(-rel.x, 0.0))
-        );
+        selectCaustic = exp(-lightDist * lightDist * 2.2) * uSelectBoost * (0.07 + 0.10 * activeMotion);
     }
 
-    // 5. Subtle curved top dome sheen + razor glass hairline
-    float topDome = smoothstep(0.55, -0.95, p.y / max(halfSize.y, 1.0)) * 0.065 * (1.0 + 0.28 * uActiveFocus);
-    float hairline = smoothstep(2.0, 0.35, distFromEdge) * (0.20 + 0.26 * max(glareAlign, 0.0));
+    // 5. Calm curved top dome sheen + razor glass hairline (never blasts whole button on press)
+    float topDome = smoothstep(0.55, -0.95, p.y / max(halfSize.y, 1.0)) * 0.055 * (1.0 + 0.18 * uSelectBoost);
+    float hairline = smoothstep(2.0, 0.35, distFromEdge) * (0.18 + 0.22 * max(glareAlign, 0.0) + 0.34 * localizedPress);
 
-    float3 whiteSpec = float3(1.0) * (fresnel * 0.56 + glare + topDome + hairline);
-    float3 rgb = whiteSpec + chromatic + backTint;
+    float3 whiteSpec = float3(1.0) * (fresnel * 0.52 + glare + topDome + hairline + selectCaustic);
+    float3 rgb = whiteSpec + chromatic + pressTint;
     float alpha = clamp(
-        (fresnel * 0.46 + glare * 0.74 + topDome + hairline + backRefraction * 0.85 + length(chromatic) * 0.90) * inside,
+        (fresnel * 0.44 + glare * 0.70 + topDome + hairline + pressGlow * 0.92 + selectCaustic * 0.8 + length(chromatic) * 0.85) * inside,
         0.0,
         0.96
     );
@@ -203,10 +219,13 @@ half4 main(float2 fragCoord) {
                 glareAngleRad: Float,
                 dispersionStrength: Float,
                 pressBoost: Float,
-                activeFocus: Float,
+                selectBoost: Float,
                 lightX: Float,
                 lightY: Float,
-                motionEnergy: Float
+                motionEnergy: Float,
+                touchX: Float,
+                touchY: Float,
+                hasTouch: Float
             ): Brush {
                 shader.setFloatUniform("uSize", width, height)
                 shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
@@ -217,9 +236,11 @@ half4 main(float2 fragCoord) {
                 shader.setFloatUniform("uGlareAngleRad", glareAngleRad)
                 shader.setFloatUniform("uDispersion", dispersionStrength)
                 shader.setFloatUniform("uPressBoost", pressBoost)
-                shader.setFloatUniform("uActiveFocus", activeFocus)
+                shader.setFloatUniform("uSelectBoost", selectBoost)
                 shader.setFloatUniform("uLightPos", lightX, lightY)
                 shader.setFloatUniform("uMotionEnergy", motionEnergy)
+                shader.setFloatUniform("uTouchPos", touchX, touchY)
+                shader.setFloatUniform("uHasTouch", hasTouch)
                 return ShaderBrush(shader)
             }
         }
