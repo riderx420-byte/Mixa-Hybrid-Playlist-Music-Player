@@ -86,6 +86,7 @@ import com.example.ui.components.glass.LiquidGlassSecondaryButton
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
+import com.example.ui.theme.SonoraMonoBadgeStyle
 import com.example.ui.theme.hapticClickable
 import com.example.ui.theme.hapticCombinedClickable
 import java.util.Locale
@@ -245,24 +246,50 @@ fun PlaylistCoverArt(
 val HiResGoldAccent = Color(0xFFF5C451)
 
 /**
- * Monochrome inline technical audio spec text (replaces all legacy colored pills across the app).
- * Embeds codec, bit-depth/sample-rate, and bitrate/bandwidth directly into each tile.
+ * Compact muted monospace format pill badge (e.g., FLAC 24/96, OPUS, QOBUZ).
  */
+@Composable
+fun FormatBadgePill(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalSonoraTokens.current.isDark
+    val pillBg = if (isDark) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val pillBorder = if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(pillBg)
+            .border(0.5.dp, pillBorder, RoundedCornerShape(5.dp))
+            .padding(horizontal = 5.5.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = SonoraMonoBadgeStyle.copy(fontSize = 9.5.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip
+        )
+    }
+}
+
 @Composable
 fun SourceFormatBadge(
     track: Track,
     modifier: Modifier = Modifier
 ) {
-    Text(
-        text = track.compactTechnicalLine,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 11.sp,
-            letterSpacing = 0.15.sp
-        ),
-        fontWeight = FontWeight.Medium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    FormatBadgePill(
+        label = track.formatBadgeLabel,
         modifier = modifier
     )
 }
@@ -365,22 +392,22 @@ fun TrackRowItem(
                 onLongClick = { menuExpanded = true },
                 onClick = onClick
             )
-            .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)
+            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
             .testTag("track_item_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(54.dp)) {
+        Box(modifier = Modifier.size(48.dp)) {
             TrackArtwork(
                 artworkUri = track.artworkUri,
                 contentDescription = "${track.title} artwork",
                 modifier = Modifier.fillMaxSize(),
-                cornerRadius = 11.dp
+                cornerRadius = 10.dp
             )
             if (isCurrent) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -391,51 +418,33 @@ fun TrackRowItem(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = buildString {
-                    append(track.artist)
-                    if (track.album.isNotBlank()) {
-                        append(" · ")
-                        append(track.album)
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            // Integrated technical audio line directly in the tile (no colored pill)
-            val integratedMeta = remember(track.id, track.activeVariantId, track.bitrateKbps, track.sampleRateHz, track.durationMs) {
-                buildString {
-                    append(track.compactTechnicalLine)
-                    if (track.durationMs > 0L) {
-                        append(" · ")
-                        append(formatDurationMs(track.durationMs))
-                    }
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                FormatBadgePill(label = track.formatBadgeLabel)
             }
-            Text(
-                text = integratedMeta,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    letterSpacing = 0.15.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.54f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
         if (showRadioIconButton &&

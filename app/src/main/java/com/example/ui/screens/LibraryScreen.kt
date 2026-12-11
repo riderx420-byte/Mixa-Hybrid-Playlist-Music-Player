@@ -32,10 +32,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -152,6 +154,8 @@ fun LibraryScreen(
 
     var playlistDialogTrack by remember { mutableStateOf<Track?>(null) }
     var showLibraryActionsMenu by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var sortOption by remember { mutableStateOf(LibrarySortOption.DEFAULT) }
 
     LaunchedEffect(hasAudioPermission) {
         if (hasAudioPermission && uiState.localTracks.isEmpty()) {
@@ -159,7 +163,7 @@ fun LibraryScreen(
         }
     }
 
-    val displayedTracks: List<Track> = when (uiState.selectedTab) {
+    val rawDisplayedTracks: List<Track> = when (uiState.selectedTab) {
         LibraryTab.ALL_LOCAL -> uiState.localTracks
         LibraryTab.DIRECT_STREAMS -> uiState.directStreamTracks
         LibraryTab.FAVORITES -> uiState.favoriteTracks
@@ -167,6 +171,17 @@ fun LibraryScreen(
         LibraryTab.FOLDERS -> {
             val selected = uiState.selectedFolder
             if (selected != null) uiState.folders[selected].orEmpty() else emptyList()
+        }
+    }
+    val displayedTracks = remember(rawDisplayedTracks, sortOption) {
+        when (sortOption) {
+            LibrarySortOption.DEFAULT -> rawDisplayedTracks
+            LibrarySortOption.TITLE -> rawDisplayedTracks.sortedBy { it.title.lowercase() }
+            LibrarySortOption.ARTIST -> rawDisplayedTracks.sortedBy { it.artist.lowercase() }
+            LibrarySortOption.HI_RES -> rawDisplayedTracks.sortedByDescending {
+                (if (it.isHiRes) 2 else if (it.isLossless) 1 else 0) * 1_000_000 + (it.sampleRateHz ?: 0)
+            }
+            LibrarySortOption.DURATION -> rawDisplayedTracks.sortedByDescending { it.durationMs }
         }
     }
 
@@ -211,7 +226,10 @@ fun LibraryScreen(
                         LazyColumn(
                             state = foldersListState,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(top = floatingHeaderTopPadding, bottom = 210.dp),
+                            contentPadding = PaddingValues(
+                                top = floatingHeaderTopPadding,
+                                bottom = com.example.ui.theme.LocalAppBottomChromePadding.current
+                            ),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(folderEntries, key = { it.key }, contentType = { "folder_row" }) { (folderName, tracks) ->
@@ -276,7 +294,10 @@ fun LibraryScreen(
                         LazyColumn(
                             state = tracksListState,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(top = floatingHeaderTopPadding, bottom = 210.dp),
+                            contentPadding = PaddingValues(
+                                top = floatingHeaderTopPadding,
+                                bottom = com.example.ui.theme.LocalAppBottomChromePadding.current
+                            ),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (uiState.selectedTab == LibraryTab.FOLDERS && uiState.selectedFolder != null) {
@@ -337,7 +358,7 @@ fun LibraryScreen(
         overlayContent = {
             NitroCollapsibleLargeTitleHeader(
                 title = "Library",
-                subtitle = "${uiState.localTracks.size} Local · ${uiState.directStreamTracks.size} Hi-Res · ${uiState.favoriteTracks.size} Liked",
+                subtitle = null,
                 isCollapsed = isHeaderCollapsed,
                 onMeasuredHeightPx = { floatingHeaderHeightPx = it },
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -358,6 +379,55 @@ fun LibraryScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                    }
+
+                    Box {
+                        LiquidGlassIconButton(
+                            onClick = { showSortMenu = true },
+                            spec = LiquidGlassSpec.SecondaryButton,
+                            modifier = Modifier.testTag("library_sort_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "Sort tracks",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            containerColor = Color(0xFF111114)
+                        ) {
+                            LibrarySortOption.entries.forEach { option ->
+                                val isSelected = sortOption == option
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = option.label,
+                                            color = Color.White,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Selected sort",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        MixaHaptics.tap(view)
+                                        sortOption = option
+                                        showSortMenu = false
+                                    },
+                                    modifier = Modifier.testTag("library_sort_${option.name.lowercase()}")
+                                )
+                            }
                         }
                     }
 
@@ -596,4 +666,11 @@ private fun EmptyLibraryState(
             }
         }
     }
+}
+private enum class LibrarySortOption(val label: String) {
+    DEFAULT("Default"),
+    TITLE("Title A–Z"),
+    ARTIST("Artist A–Z"),
+    HI_RES("Hi-Res First"),
+    DURATION("Duration")
 }

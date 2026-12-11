@@ -110,17 +110,38 @@ val SonoraTypography = Typography(
         letterSpacing = (-0.1).sp
     ),
     labelMedium = TextStyle(
-        fontFamily = JetBrainsMonoFontFamily,
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.45.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = JetBrainsMonoFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 12.sp,
-        letterSpacing = 0.5.sp
+        letterSpacing = 0.1.sp
     )
 )
+
+/**
+ * Monospace typography reserved strictly for technical metadata:
+ * codec badges (FLAC 24/96, OPUS, QOBUZ), playback timestamps, EQ Hz/dB values, and Radio MHz.
+ */
+val SonoraMonoBadgeStyle = TextStyle(
+    fontFamily = JetBrainsMonoFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 10.sp,
+    lineHeight = 12.sp,
+    letterSpacing = 0.35.sp
+)
+
+val SonoraMonoTelemetryStyle = TextStyle(
+    fontFamily = JetBrainsMonoFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    letterSpacing = 0.4.sp
+)
+

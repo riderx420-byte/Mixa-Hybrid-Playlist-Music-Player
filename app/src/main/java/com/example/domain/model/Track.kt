@@ -160,17 +160,63 @@ data class Track(
         }
 
     /**
-     * Inline monochrome technical spec summary embedded directly inside track tiles
-     * (replaces colored pills with structured codec, sample rate, bit-depth, and bandwidth info,
-     * e.g. "YT-Opus · 160 kbps · 48 kHz" or "Hi-Res FLAC · 24-bit/96 kHz · 2840 kbps · Live").
+     * Single compact, deduplicated format badge for 2-line track rows & Now Playing chips
+     * (e.g. "FLAC 24/96", "FLAC 16/44", "OPUS", "QOBUZ"). Never repeats bit-depth/sample-rate.
+     */
+    val formatBadgeLabel: String
+        get() {
+            val rawCodec = (activeVariant?.codecLabel ?: audioFormatLabel).trim()
+            val baseCodec = rawCodec
+                .replace(Regex("(?i)hi-res\\s*"), "")
+                .replace(Regex("\\s+\\d+[/\\-]\\d+.*$"), "")
+                .replace(Regex("\\s+\\d+-?bit.*$", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .uppercase(Locale.US)
+                .ifBlank { "AUDIO" }
+            val sr = activeVariant?.sampleRateHz ?: sampleRateHz
+            val bd = activeVariant?.bitDepth ?: bitDepth
+
+            return when (source) {
+                TrackSource.YOUTUBE -> {
+                    when {
+                        baseCodec.contains("AAC") -> "AAC"
+                        baseCodec.contains("OPUS") || baseCodec == "LOCAL" || baseCodec == "AUDIO" -> "OPUS"
+                        else -> baseCodec
+                    }
+                }
+                TrackSource.EXTENSION -> {
+                    (sourceLabel ?: extensionId ?: baseCodec)
+                        .trim()
+                        .uppercase(Locale.US)
+                        .take(10)
+                }
+                TrackSource.DIRECT_STREAM, TrackSource.LOCAL -> {
+                    when {
+                        bd != null && bd > 0 && sr != null && sr > 0 ->
+                            "$baseCodec $bd/${sr / 1000}"
+                        sr != null && sr > 48_000 ->
+                            "$baseCodec ${sr / 1000}k"
+                        else -> baseCodec
+                    }
+                }
+            }
+        }
+
+    /**
+     * Compact audio telemetry line without duplicating bit-depth/sample-rate strings.
      */
     val compactTechnicalLine: String
         get() {
             val rawCodec = (activeVariant?.codecLabel ?: audioFormatLabel).trim()
+            val baseCodec = rawCodec
+                .replace(Regex("(?i)hi-res\\s*"), "")
+                .replace(Regex("\\s+\\d+[/\\-]\\d+.*$"), "")
+                .replace(Regex("\\s+\\d+-?bit.*$", RegexOption.IGNORE_CASE), "")
+                .trim()
             val formattedCodec = when {
-                rawCodec.equals("OPUS", ignoreCase = true) -> "Opus"
-                rawCodec.isBlank() -> "Audio"
-                else -> rawCodec.uppercase(Locale.US)
+                baseCodec.equals("OPUS", ignoreCase = true) -> "Opus"
+                baseCodec.isBlank() -> "Audio"
+                else -> baseCodec.uppercase(Locale.US)
             }
             val sr = activeVariant?.sampleRateHz ?: sampleRateHz
             val bd = activeVariant?.bitDepth ?: bitDepth
@@ -178,20 +224,13 @@ data class Track(
 
             val parts = mutableListOf<String>()
             when (source) {
-                TrackSource.YOUTUBE -> parts.add("YT-$formattedCodec")
+                TrackSource.YOUTUBE -> parts.add(formattedCodec)
                 TrackSource.EXTENSION -> {
                     val prefix = (sourceLabel ?: extensionId ?: "EXT").uppercase(Locale.US)
-                    if (isMetadataOnly && !resolvedByExtensionId.isNullOrBlank()) {
-                        parts.add("$prefix→${resolvedByExtensionId.uppercase(Locale.US)}")
-                    } else {
-                        parts.add("$prefix-$formattedCodec")
-                    }
+                    parts.add(prefix)
                 }
-                TrackSource.DIRECT_STREAM -> {
-                    parts.add(if (isHiRes) "Hi-Res $formattedCodec" else formattedCodec)
-                }
-                TrackSource.LOCAL -> {
-                    parts.add(if (isHiRes) "Hi-Res $formattedCodec" else formattedCodec)
+                TrackSource.DIRECT_STREAM, TrackSource.LOCAL -> {
+                    parts.add(formattedCodec)
                 }
             }
 
@@ -200,8 +239,6 @@ data class Track(
                     parts.add("${bd}-bit/${formatSampleRateKhz(sr)}")
                 sr != null && sr > 0 ->
                     parts.add(formatSampleRateKhz(sr))
-                source == TrackSource.YOUTUBE && formattedCodec == "Opus" ->
-                    parts.add("48 kHz")
             }
 
             if (kbps != null && kbps > 0) {

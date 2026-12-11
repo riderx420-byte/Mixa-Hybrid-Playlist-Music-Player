@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.EqBandUi
 import com.example.ui.theme.LocalSonoraTokens
+import com.example.ui.theme.SonoraMonoBadgeStyle
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -295,7 +296,7 @@ fun InteractiveEqResponseGraph(
                 val isCentered = abs(band.levelNormalized) <= 0.001f
                 Text(
                     text = band.dbLabel,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = SonoraMonoBadgeStyle,
                     fontWeight = if (isSelected || !isCentered) FontWeight.Bold else FontWeight.Medium,
                     color = when {
                         !enabled -> mutedColor.copy(alpha = 0.6f)
@@ -560,7 +561,7 @@ fun InteractiveEqResponseGraph(
                 val isSelected = activeBandIndex == band.index
                 Text(
                     text = band.centerFreqLabel,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = SonoraMonoBadgeStyle,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     color = if (isSelected && enabled) primary else mutedColor,
                     textAlign = TextAlign.Center,

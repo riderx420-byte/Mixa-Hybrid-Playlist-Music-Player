@@ -183,7 +183,9 @@ fun PlaylistDetailScreen(
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Top Navigation Bar
+        val headerInk = if (tokens.isDark) Color.White else MaterialTheme.colorScheme.onBackground
+
+        // Top Navigation Bar (crisp contrast against dark background)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
@@ -197,24 +199,29 @@ fun PlaylistDetailScreen(
                     .minimumInteractiveComponentSize()
                     .testTag("playlist_detail_back")
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = headerInk
+                )
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = playlist?.name ?: "Playlist",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Spacer(modifier = Modifier.weight(1f))
             if (playlist != null) {
                 LiquidGlassSecondaryButton(
                     onClick = { showTrackPicker = true },
                     modifier = Modifier.testTag("add_tracks_to_playlist_button")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("Add", fontWeight = FontWeight.SemiBold)
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = headerInk,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Add",
+                        fontWeight = FontWeight.SemiBold,
+                        color = headerInk
+                    )
                 }
                 IconButton(
                     onClick = {
@@ -225,7 +232,11 @@ fun PlaylistDetailScreen(
                         .minimumInteractiveComponentSize()
                         .testTag("playlist_detail_options_button")
                 ) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options")
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Playlist options",
+                        tint = headerInk
+                    )
                 }
             }
         }
@@ -279,44 +290,23 @@ fun PlaylistDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = "${playlist.trackCount} ${if (playlist.trackCount == 1) "Unified Track" else "Unified Tracks"}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            text = playlist.name,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = headerInk,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        val detailMetaLine = remember(
-                            playlist.localCount,
-                            playlist.youtubeCount,
-                            playlist.extensionCount,
-                            playlist.radioCount,
-                            playlist.totalDurationMs
-                        ) {
-                            buildList {
-                                if (playlist.localCount > 0) add("${playlist.localCount} Local")
-                                if (playlist.youtubeCount > 0) add("${playlist.youtubeCount} YouTube")
-                                if (playlist.extensionCount > 0) add("${playlist.extensionCount} Extension")
-                                if (playlist.radioCount > 0) add("${playlist.radioCount} Radio")
-                                if (playlist.totalDurationMs > 0L) add(formatDurationMs(playlist.totalDurationMs))
-                            }.joinToString(" · ")
+                        val cleanSummary = remember(playlist.trackCount, playlist.totalDurationMs) {
+                            formatPlaylistSummary(playlist.trackCount, playlist.totalDurationMs)
                         }
-                        if (detailMetaLine.isNotEmpty()) {
-                            Text(
-                                text = detailMetaLine,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (playlist.description.isNotBlank()) {
-                            Text(
-                                text = playlist.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = cleanSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -397,7 +387,7 @@ fun PlaylistDetailScreen(
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 210.dp)
+                contentPadding = PaddingValues(bottom = com.example.ui.theme.LocalAppBottomChromePadding.current)
             ) {
                 itemsIndexed(
                     items = displayedTracks,

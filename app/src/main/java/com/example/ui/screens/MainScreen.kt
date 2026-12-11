@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -137,6 +143,7 @@ fun MainScreen(
     }
     var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
     var platformMenuExpanded by remember { mutableStateOf(false) }
+    var isSearchFocused by remember { mutableStateOf(false) }
 
     val primaryText = if (tokens.glassmorphismEnabled && tokens.isDark) {
         Color.White
@@ -152,11 +159,6 @@ fun MainScreen(
     val activeSource = exploreState.selectedSource
     val isExtensionActive = activeSource is ExploreSource.ExtensionProvider
     val showFilterChips = exploreState.query.isNotBlank() || exploreState.hasSearched
-    val headerSubtitle = if (exploreState.hasSearched) {
-        "Searching ${activeSource.displayName}"
-    } else {
-        "${activeSource.displayName} · Songs across every platform"
-    }
 
     Column(
         modifier = modifier
@@ -164,9 +166,9 @@ fun MainScreen(
             .testTag("main_screen")
     ) {
         NitroCollapsibleLargeTitleHeader(
-            title = "Main",
+            title = "Home",
             isCollapsed = isHeaderCollapsed,
-            subtitle = headerSubtitle,
+            subtitle = null,
             actions = {
                 Box {
                     LiquidGlassSecondaryButton(
@@ -322,8 +324,89 @@ fun MainScreen(
                         onQueryChanged("")
                     },
                     inputTestTag = "explore_search_input",
-                    clearTestTag = "clear_search_button"
+                    clearTestTag = "clear_search_button",
+                    onFocusChanged = { isSearchFocused = it }
                 )
+
+                AnimatedVisibility(
+                    visible = isSearchFocused && searchHistory.isNotEmpty() && !exploreState.hasSearched && exploreState.suggestions.isEmpty(),
+                    enter = fadeIn(tween(160)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Recent Searches",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryText
+                            )
+                            TextButton(onClick = {
+                                MixaHaptics.reject(view)
+                                onClearHistory()
+                            }) {
+                                Text("Clear")
+                            }
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(searchHistory, key = { "hist_$it" }, contentType = { "history_chip" }) { query ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .hapticClickable(kind = MixaHapticKind.CONFIRM) {
+                                            focusManager.clearFocus()
+                                            onSubmitSearch(query)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = query,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                MixaHaptics.reject(view)
+                                                onDeleteHistoryItem(query)
+                                            },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove search history",
+                                                modifier = Modifier.size(14.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (showFilterChips) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -408,7 +491,12 @@ fun MainScreen(
             // Active Search Results View
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 216.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = com.example.ui.theme.LocalAppBottomChromePadding.current
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -443,7 +531,7 @@ fun MainScreen(
                             },
                             modifier = Modifier.testTag("main_clear_search_results_button")
                         ) {
-                            Text("Back to Main", fontWeight = FontWeight.SemiBold)
+                            Text("Back to Home", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -513,141 +601,16 @@ fun MainScreen(
                 }
             }
         } else {
-            // Unified Main Discovery & Multi-Platform Showcase View
+            // Unified Home Discovery & Multi-Platform Showcase View
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(top = 8.dp, bottom = 216.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                contentPadding = PaddingValues(
+                    top = 8.dp,
+                    bottom = com.example.ui.theme.LocalAppBottomChromePadding.current
+                ),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                // Recent Search History (integrated from Explore)
-                if (searchHistory.isNotEmpty()) {
-                    item(key = "recent_searches_block") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Recent Searches",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = primaryText
-                                )
-                                TextButton(onClick = {
-                                    MixaHaptics.reject(view)
-                                    onClearHistory()
-                                }) {
-                                    Text("Clear")
-                                }
-                            }
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(searchHistory, key = { "hist_$it" }, contentType = { "history_chip" }) { query ->
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .hapticClickable(kind = MixaHapticKind.CONFIRM) {
-                                                focusManager.clearFocus()
-                                                onSubmitSearch(query)
-                                            }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.History,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = query,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    MixaHaptics.reject(view)
-                                                    onDeleteHistoryItem(query)
-                                                },
-                                                modifier = Modifier.size(26.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Remove search history",
-                                                    modifier = Modifier.size(14.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Platform overview pills strip
-                item(key = "platform_strip") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(uiState.shelves, key = { "pill_${it.platformId}" }) { shelf ->
-                            PlatformQuickPill(
-                                icon = platformShelfIcon(shelf.platformId),
-                                label = shelf.platformName,
-                                count = shelf.tracks.size,
-                                isLoading = shelf.isLoading
-                            )
-                        }
-                        item(key = "add_platform_pill") {
-                            Surface(
-                                shape = CircleShape,
-                                color = primary.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, primary.copy(alpha = 0.40f)),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .hapticClickable(kind = MixaHapticKind.TAP) { onOpenExtensionManager() }
-                                    .testTag("main_add_platform_pill")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = null,
-                                        tint = primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Add Platform",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Personalized YouTube account shelf if signed in
                 if (isYoutubeSignedIn && exploreState.accountTracks.isNotEmpty()) {
                     item(key = "youtube_account_shelf") {
@@ -710,73 +673,6 @@ fun MainScreen(
                         onOpenPlaylistPicker = { playlistPickerTrack = it },
                         onRetry = onRefreshAll
                     )
-                }
-
-                // Callout card to add more streaming providers (.sflx) if none are active yet
-                if (!hasInstalledExtensions) {
-                    item(key = "connect_platforms_card") {
-                        val surfaceColor = if (tokens.glassmorphismEnabled && tokens.isDark) {
-                            Color.White.copy(alpha = 0.06f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        }
-                        val borderStroke = if (tokens.subtleBorder != Color.Transparent) {
-                            BorderStroke(1.dp, tokens.subtleBorder)
-                        } else null
-
-                        Surface(
-                            shape = RoundedCornerShape(tokens.cardCornerRadius),
-                            color = surfaceColor,
-                            border = borderStroke,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .testTag("main_connect_platforms_card")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(primary.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Extension,
-                                        contentDescription = null,
-                                        tint = primary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(
-                                        text = "Add More Streaming Platforms",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = primaryText
-                                    )
-                                    Text(
-                                        text = "Install Qobuz, Deezer, Apple Music, or Spotify .sflx feeds to search and stream their songs here.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = secondaryText
-                                    )
-                                }
-                                LiquidGlassSecondaryButton(
-                                    onClick = onOpenExtensionManager,
-                                    modifier = Modifier.testTag("main_open_extensions_cta")
-                                ) {
-                                    Text("Add", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -912,53 +808,27 @@ private fun PlatformShowcaseSection(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = platformShelfIcon(shelf.platformId),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = shelf.platformName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = shelf.badgeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = shelf.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = shelf.platformName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             if (shelf.tracks.isNotEmpty()) {
@@ -1261,7 +1131,7 @@ private fun PlatformSongCard(
 private fun platformShelfIcon(platformId: String): ImageVector = when (platformId) {
     "youtube_music" -> Icons.Rounded.MusicNote
     "youtube_account" -> Icons.Rounded.VerifiedUser
-    "live_radio" -> Icons.Rounded.Radio
-    "local_device" -> Icons.Rounded.Folder
+    "live_radio", "radio_lossless" -> Icons.Rounded.Radio
+    "local_device", "local_audio" -> Icons.Rounded.Folder
     else -> Icons.Rounded.Extension
 }

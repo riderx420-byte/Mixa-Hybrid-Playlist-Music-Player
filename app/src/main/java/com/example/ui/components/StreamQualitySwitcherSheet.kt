@@ -41,12 +41,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Tune
 import com.example.domain.model.AudioQualityTier
 import com.example.domain.model.PlaybackState
 import com.example.domain.model.TrackSource
 import com.example.domain.model.formatSampleRateKhz
+import com.example.ui.components.glass.LiquidGlassSecondaryButton
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHaptics
+import com.example.ui.theme.SonoraMonoBadgeStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,7 +60,8 @@ fun StreamQualitySwitcherSheet(
     isEqBypassedNow: Boolean,
     onDismiss: () -> Unit,
     onSelectVariant: (String) -> Unit,
-    onToggleDirectPcmBypass: (Boolean) -> Unit
+    onToggleDirectPcmBypass: (Boolean) -> Unit,
+    onOpenEqualizer: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val tokens = LocalSonoraTokens.current
@@ -95,7 +100,7 @@ fun StreamQualitySwitcherSheet(
                     )
                     Column {
                         Text(
-                            text = "Stream Quality & Float PCM",
+                            text = "Audio Signal Path",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -165,13 +170,32 @@ fun StreamQualitySwitcherSheet(
                         ?: track.sampleRateHz
                         ?: 44_100
                     val bitDepth = track.activeVariant?.bitDepth ?: track.bitDepth ?: telemetry?.bitDepth ?: 16
-                    val codec = telemetry?.codecLabel?.takeIf { it.isNotBlank() } ?: track.audioFormatLabel
+                    val codec = track.formatBadgeLabel
                     val channels = telemetry?.channelCount ?: track.activeVariant?.channelCount ?: 2
+                    val sourceStage = when (track.source) {
+                        TrackSource.LOCAL -> "LOCAL"
+                        TrackSource.YOUTUBE -> "YOUTUBE"
+                        TrackSource.DIRECT_STREAM -> "STREAM"
+                        TrackSource.EXTENSION -> (track.sourceLabel ?: "EXT").uppercase()
+                    }
+                    val dspStage = if (isEqBypassedNow) "DIRECT PCM" else "STUDIO DSP"
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SignalStageChip(label = sourceStage)
+                        Text("→", style = SonoraMonoBadgeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SignalStageChip(label = "$codec · ${formatSampleRateKhz(sr)}")
+                        Text("→", style = SonoraMonoBadgeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SignalStageChip(label = "$dspStage · ${channels}ch")
+                    }
 
                     Text(
-                        text = "$codec • ${bitDepth}-bit Input → 32-bit Float • ${formatSampleRateKhz(sr)} • ${channels}ch",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
+                        text = "${bitDepth}-bit Input → 32-bit Float Output",
+                        style = SonoraMonoBadgeStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (!telemetry?.liveIcyTitle.isNullOrBlank()) {
@@ -323,7 +347,43 @@ fun StreamQualitySwitcherSheet(
                     )
                 }
             }
+            if (onOpenEqualizer != null) {
+                LiquidGlassSecondaryButton(
+                    onClick = {
+                        MixaHaptics.confirm(view)
+                        onDismiss()
+                        onOpenEqualizer()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("signal_path_open_studio_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text("Open Studio Equalizer", fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SignalStageChip(label: String) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest
+    ) {
+        Text(
+            text = label,
+            style = SonoraMonoBadgeStyle,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+        )
     }
 }
 

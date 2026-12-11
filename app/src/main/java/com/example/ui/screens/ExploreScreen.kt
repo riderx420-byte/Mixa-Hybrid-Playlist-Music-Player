@@ -176,7 +176,7 @@ fun ExploreScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = headerTopPadding,
-                bottom = 210.dp
+                bottom = com.example.ui.theme.LocalAppBottomChromePadding.current
             ),
             modifier = Modifier.fillMaxSize()
         ) {

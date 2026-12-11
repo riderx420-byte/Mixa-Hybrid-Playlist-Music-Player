@@ -363,83 +363,106 @@ fun NitroFloatingNavRail(
     val glassEnabled = tokens.glassmorphismEnabled
     val safeSelectedIndex = selectedIndex.coerceIn(0, items.lastIndex)
 
-    Column(
-        modifier = modifier
-            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 6.dp)
-            .width(78.dp)
-            .liquidGlassSurface(
-                spec = remember { NitroGlassEffect.TabBar.toLiquidGlassSpec() },
-                cornerRadius = 28.dp,
-                isPressed = false,
-                isSelected = false,
-                elevation = if (glassEnabled) 14.dp else 4.dp
-            )
-            .padding(vertical = 10.dp, horizontal = 6.dp)
-            .testTag("nitro_floating_nav_rail"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+    BoxWithConstraints(
+        modifier = modifier.testTag("nitro_floating_nav_rail_container")
     ) {
-        items.forEachIndexed { index, item ->
-            val isSelected = index == safeSelectedIndex
-            val selectedColor = if (glassEnabled) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
-            val unselectedColor = if (glassEnabled) Color.White.copy(alpha = 0.56f) else MaterialTheme.colorScheme.onSurfaceVariant
-            val contentTint by animateColorAsState(
-                targetValue = if (isSelected) selectedColor else unselectedColor,
-                animationSpec = tween(180),
-                label = "nitro_rail_tint_${item.id}"
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(20.dp))
-                    .then(
-                        if (isSelected) {
-                            if (glassEnabled) {
-                                Modifier
-                                    .background(Color.White.copy(alpha = 0.14f))
-                                    .border(
-                                        width = 0.6.dp,
-                                        color = Color.White.copy(alpha = 0.28f),
-                                        shape = RoundedCornerShape(20.dp)
-                                    )
+        val isCompactHeight = maxHeight < 440.dp
+        val railWidth = if (isCompactHeight) 68.dp else 78.dp
+        val outerVerticalPad = if (isCompactHeight) 4.dp else 12.dp
+        val innerVerticalPad = if (isCompactHeight) 6.dp else 10.dp
+        val itemGap = if (isCompactHeight) 4.dp else 6.dp
+        val availableForItems = (maxHeight - outerVerticalPad * 2 - innerVerticalPad * 2 - itemGap * (items.size - 1))
+            .coerceAtLeast(42.dp * items.size)
+        val itemHeight = (availableForItems / items.size).coerceIn(44.dp, 58.dp)
+
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(
+                    start = if (isCompactHeight) 8.dp else 12.dp,
+                    top = outerVerticalPad,
+                    bottom = outerVerticalPad,
+                    end = if (isCompactHeight) 2.dp else 6.dp
+                )
+                .width(railWidth)
+                .liquidGlassSurface(
+                    spec = remember { NitroGlassEffect.TabBar.toLiquidGlassSpec() },
+                    cornerRadius = if (isCompactHeight) 24.dp else 28.dp,
+                    isPressed = false,
+                    isSelected = false,
+                    elevation = if (glassEnabled) 14.dp else 4.dp
+                )
+                .padding(vertical = innerVerticalPad, horizontal = 5.dp)
+                .testTag("nitro_floating_nav_rail"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(itemGap, Alignment.CenterVertically)
+        ) {
+            items.forEachIndexed { index, item ->
+                val isSelected = index == safeSelectedIndex
+                val selectedColor = if (glassEnabled) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                val unselectedColor = if (glassEnabled) Color.White.copy(alpha = 0.56f) else MaterialTheme.colorScheme.onSurfaceVariant
+                val contentTint by animateColorAsState(
+                    targetValue = if (isSelected) selectedColor else unselectedColor,
+                    animationSpec = tween(180),
+                    label = "nitro_rail_tint_${item.id}"
+                )
+                val itemInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(itemHeight)
+                        .clip(RoundedCornerShape(if (isCompactHeight) 16.dp else 20.dp))
+                        .then(
+                            if (isSelected) {
+                                if (glassEnabled) {
+                                    Modifier
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(
+                                            width = 0.6.dp,
+                                            color = Color.White.copy(alpha = 0.28f),
+                                            shape = RoundedCornerShape(if (isCompactHeight) 16.dp else 20.dp)
+                                        )
+                                } else {
+                                    Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                                }
                             } else {
-                                Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                                Modifier
                             }
-                        } else {
-                            Modifier
+                        )
+                        .clickable(
+                            interactionSource = itemInteraction,
+                            indication = if (glassEnabled) null else ripple(bounded = true),
+                            role = Role.Tab
+                        ) {
+                            MixaHaptics.confirm(view)
+                            onSelectIndex(index)
                         }
-                    )
-                    .clickable(role = Role.Tab) {
-                        MixaHaptics.confirm(view)
-                        onSelectIndex(index)
-                    }
-                    .testTag(item.testTag),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .testTag(item.testTag),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                        contentDescription = item.label,
-                        tint = contentTint,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = contentTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                            contentDescription = item.label,
+                            tint = contentTint,
+                            modifier = Modifier.size(if (isCompactHeight) 19.dp else 22.dp)
+                        )
+                        Spacer(modifier = Modifier.height(if (isCompactHeight) 2.dp else 3.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = if (isCompactHeight) 9.sp else 10.sp,
+                                lineHeight = if (isCompactHeight) 10.sp else 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = contentTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -621,13 +644,17 @@ fun NitroSearchCapsule(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
     inputTestTag: String = "nitro_search_input",
-    clearTestTag: String = "nitro_search_clear"
+    clearTestTag: String = "nitro_search_clear",
+    onFocusChanged: ((Boolean) -> Unit)? = null
 ) {
     val view = LocalView.current
     val tokens = LocalSonoraTokens.current
     val glassEnabled = tokens.glassmorphismEnabled
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    androidx.compose.runtime.LaunchedEffect(isFocused) {
+        onFocusChanged?.invoke(isFocused)
+    }
     val borderAlpha by animateFloatAsState(
         targetValue = if (isFocused) 0.34f else 0.14f,
         animationSpec = tween(180),

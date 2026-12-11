@@ -170,7 +170,10 @@ fun PlaylistsScreen(
                 LazyColumn(
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(top = headerTopPadding, bottom = 210.dp),
+                    contentPadding = PaddingValues(
+                        top = headerTopPadding,
+                        bottom = com.example.ui.theme.LocalAppBottomChromePadding.current
+                    ),
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 16.dp)
@@ -196,9 +199,9 @@ fun PlaylistsScreen(
         },
         overlayContent = {
             NitroCollapsibleLargeTitleHeader(
-                overline = "HYBRID COLLECTIONS",
+                overline = null,
                 title = "Playlists",
-                subtitle = "${playlists.size} playlists · $totalTracksCount unified tracks",
+                subtitle = null,
                 isCollapsed = isHeaderCollapsed,
                 onMeasuredHeightPx = { headerHeightPx = it },
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -313,7 +316,7 @@ private fun PlaylistCard(
         ) {
             PlaylistCoverArt(
                 playlist = playlist,
-                modifier = Modifier.size(68.dp),
+                modifier = Modifier.size(62.dp),
                 cornerRadius = tokens.chipCornerRadius
             )
             Spacer(modifier = Modifier.width(14.dp))
@@ -324,40 +327,16 @@ private fun PlaylistCard(
                 Text(
                     text = playlist.name,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (playlist.description.isNotBlank()) {
-                    Text(
-                        text = playlist.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                val mixSummary = remember(
-                    playlist.trackCount,
-                    playlist.localCount,
-                    playlist.youtubeCount,
-                    playlist.extensionCount,
-                    playlist.radioCount,
-                    playlist.totalDurationMs
-                ) {
-                    buildList {
-                        add("${playlist.trackCount} ${if (playlist.trackCount == 1) "track" else "tracks"}")
-                        if (playlist.localCount > 0) add("${playlist.localCount} Local")
-                        if (playlist.youtubeCount > 0) add("${playlist.youtubeCount} YT")
-                        if (playlist.extensionCount > 0) add("${playlist.extensionCount} Ext")
-                        if (playlist.radioCount > 0) add("${playlist.radioCount} Radio")
-                        if (playlist.totalDurationMs > 0L) add(formatDurationMs(playlist.totalDurationMs))
-                    }.joinToString(" · ")
+                val cleanSummary = remember(playlist.trackCount, playlist.totalDurationMs) {
+                    formatPlaylistSummary(playlist.trackCount, playlist.totalDurationMs)
                 }
                 Text(
-                    text = mixSummary,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
+                    text = cleanSummary,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -402,6 +381,20 @@ private fun PlaylistCard(
             }
         }
     }
+}
+
+internal fun formatPlaylistSummary(trackCount: Int, totalDurationMs: Long): String {
+    val trackPart = "$trackCount ${if (trackCount == 1) "track" else "tracks"}"
+    if (totalDurationMs <= 0L) return trackPart
+    val totalMinutes = ((totalDurationMs + 30_000L) / 60_000L).coerceAtLeast(1L)
+    val durationPart = if (totalMinutes >= 60L) {
+        val hours = totalMinutes / 60L
+        val mins = totalMinutes % 60L
+        if (mins == 0L) "${hours}h" else "${hours}h ${mins}m"
+    } else {
+        "${totalMinutes}m"
+    }
+    return "$trackPart · $durationPart"
 }
 
 @Composable

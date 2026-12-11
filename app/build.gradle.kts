@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.sonora.mfxqkp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 24
-    versionName = "2.7.2"
+    versionCode = 26
+    versionName = "2.8.0"
     buildConfigField("Boolean", "IS_EXPERIMENTAL", "false")
     buildConfigField("String", "BUILD_CHANNEL", "\"stable\"")
 
@@ -222,5 +222,13 @@ tasks.register<ExportLatestApkTask>("exportExperimentalApk") {
   latestDir.set(rootProject.layout.projectDirectory.dir("latest"))
   appVersionName.set("${exportedVersionName}-experimental")
 }
+
+tasks.register<Copy>("exportRootApk") {
+  dependsOn("assembleDebug")
+  from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
+  into(rootProject.layout.projectDirectory)
+  rename { "mixa-v${exportedVersionName}.apk" }
+}
+
 
 

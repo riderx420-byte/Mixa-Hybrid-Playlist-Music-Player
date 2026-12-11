@@ -7,9 +7,11 @@ import android.os.Build
 import android.view.View
 import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -489,8 +491,10 @@ class Android10CompatibilityTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("now_playing_hanging_arch").assertIsDisplayed()
         composeTestRule.onNodeWithTag("now_playing_curved_scrubber").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("now_playing_floating_dock").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("now_playing_queue_toggle_button").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("now_playing_floating_dock").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("now_playing_embedded_dock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_shuffle_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_dock_queue").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("now_playing_expanded_queue_section").assertIsDisplayed()
         composeTestRule.onNodeWithTag("now_playing_queue_drag_toggle").assertIsDisplayed().performClick()
@@ -725,6 +729,7 @@ class Android10CompatibilityTest {
         )
         val progressFlow = MutableStateFlow(PlaybackProgress(positionMs = 50_000L, durationMs = 215_000L))
 
+        var shuffleToggled = false
         composeTestRule.setContent {
             SonoraTheme(glassmorphismEnabled = true) {
                 NowPlayingSheet(
@@ -737,7 +742,7 @@ class Android10CompatibilityTest {
                     onSkipNext = {},
                     onSkipPrevious = {},
                     onSeekTo = {},
-                    onToggleShuffle = {},
+                    onToggleShuffle = { shuffleToggled = true },
                     onCycleRepeat = {},
                     onToggleFavorite = {},
                     onStartRadio = {},
@@ -751,8 +756,10 @@ class Android10CompatibilityTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("now_playing_hanging_arch").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("now_playing_floating_dock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_floating_dock").assertDoesNotExist()
         composeTestRule.onNodeWithTag("now_playing_embedded_dock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_shuffle_button").assertIsDisplayed().performClick()
+        assertTrue("Expected shuffle toggle inside persistent glassmorphism bar", shuffleToggled)
         composeTestRule.onNodeWithTag("now_playing_dock_center_pill").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("now_playing_expanded_queue_section").assertIsDisplayed()
@@ -825,6 +832,79 @@ class Android10CompatibilityTest {
         assertTrue("Swiping up on center pill must open Now Playing", openedCount >= 2)
 
         composeTestRule.onNodeWithTag("localized_hit_glass_btn").performClick()
+        composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun `horizontal persistent NowPlaying square displays idle card, removes flat bar, and scales cleanly`() {
+        val playbackHolder = mutableStateOf(PlaybackState(currentTrack = null, isPlaying = false))
+        val progressFlow = MutableStateFlow(PlaybackProgress(positionMs = 30_000L, durationMs = 190_000L))
+        var playClicks = 0
+        var shuffleClicks = 0
+
+        composeTestRule.setContent {
+            SonoraTheme(glassmorphismEnabled = true) {
+                Box(modifier = Modifier.size(width = 370.dp, height = 360.dp)) {
+                    NowPlayingSheet(
+                        playbackState = playbackHolder.value,
+                        playbackProgressFlow = progressFlow,
+                        favoriteIds = emptySet(),
+                        playlists = emptyList(),
+                        onDismiss = {},
+                        onTogglePlayPause = { playClicks++ },
+                        onSkipNext = {},
+                        onSkipPrevious = {},
+                        onSeekTo = {},
+                        onToggleShuffle = { shuffleClicks++ },
+                        onCycleRepeat = {},
+                        onToggleFavorite = {},
+                        onStartRadio = {},
+                        onOpenQueue = {},
+                        onOpenEqualizer = {},
+                        onAddTrackToPlaylist = { _, _ -> },
+                        onCreatePlaylistAndAdd = { _, _ -> },
+                        isPersistentPane = true
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Idle state inside compact landscape square
+        composeTestRule.onNodeWithTag("now_playing_idle_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_collapse_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("now_playing_floating_dock").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("now_playing_embedded_dock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_dock_play_pause").assertIsDisplayed().performClick()
+        assertEquals(1, playClicks)
+
+        // Transition to active playback in persistent right square
+        val track = Track(
+            id = "landscape_track_1",
+            source = TrackSource.LOCAL,
+            title = "Neon Skyline",
+            artist = "Mixa",
+            contentUri = "file:///neon.flac",
+            durationMs = 190_000L
+        )
+        composeTestRule.runOnIdle {
+            playbackHolder.value = PlaybackState(
+                currentTrack = track,
+                isPlaying = true,
+                queue = listOf(track),
+                currentIndex = 0,
+                durationMs = 190_000L
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("now_playing_hanging_arch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_curved_scrubber").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_shuffle_button").assertIsDisplayed().performClick()
+        assertEquals(1, shuffleClicks)
+        composeTestRule.onNodeWithTag("now_playing_dock_queue").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("now_playing_expanded_queue_section").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("now_playing_collapse_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
     }
 }

@@ -46,11 +46,11 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class LibraryTab(val label: String) {
-    ALL_LOCAL("Local Audio"),
-    DIRECT_STREAMS("Hi-Res Streams"),
+    ALL_LOCAL("Local"),
+    DIRECT_STREAMS("Streams"),
     FAVORITES("Favorites"),
     FOLDERS("Folders"),
-    CACHED_YT("YT History")
+    CACHED_YT("History")
 }
 
 @Immutable

@@ -87,6 +87,7 @@ import com.example.domain.model.Playlist
 import com.example.domain.model.Track
 import com.example.domain.model.TrackSource
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.FormatBadgePill
 import com.example.ui.components.glass.LiquidGlassBackdropHost
 import com.example.ui.components.glass.LocalLiquidGlassLight
 import com.example.ui.components.radio.CoverFlowRadioGallery
@@ -97,6 +98,7 @@ import com.example.ui.components.radio.RadioDockContext
 import com.example.ui.components.radio.RadioVisualSpec
 import com.example.ui.theme.MixaHapticKind
 import com.example.ui.theme.MixaHaptics
+import com.example.ui.theme.SonoraMonoBadgeStyle
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -407,7 +409,10 @@ fun RadioScreen(
                                     onDragCancel = { radioVerticalDragY = 0f }
                                 )
                             },
-                        contentPadding = PaddingValues(top = topHeaderReserve, bottom = 204.dp)
+                        contentPadding = PaddingValues(
+                            top = topHeaderReserve,
+                            bottom = com.example.ui.theme.LocalAppBottomChromePadding.current
+                        )
                     ) {
             // 1. Cover Flow Glass Tiles Stage (glides to center of screen when list is collapsed)
             item(key = "radio_hero_cover_flow_stage") {
@@ -434,18 +439,67 @@ fun RadioScreen(
                             }
                         )
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                        // Minimal archetype & dial caption
-                        Text(
-                            text = "${previewSpec.kind.hardwareTitle} • ${previewSpec.dialFrequency} • ${previewIndex + 1}/${filteredStations.size}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = Color.White.copy(alpha = 0.44f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        // Minimal pagination indicator + direct Favorite button for active station
+                        val isActiveFavorite = previewStation.id in favoriteIds || previewStation.isFavorite
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.padding(horizontal = 24.dp)
-                        )
+                        ) {
+                            Text(
+                                text = "${previewIndex + 1} / ${filteredStations.size}",
+                                style = SonoraMonoBadgeStyle.copy(fontSize = 11.5.sp),
+                                color = Color.White.copy(alpha = 0.62f),
+                                modifier = Modifier.testTag("radio_pagination_indicator")
+                            )
+
+                            val dotWindowStart = (previewIndex - 2)
+                                .coerceAtLeast(0)
+                                .coerceAtMost((filteredStations.size - 5).coerceAtLeast(0))
+                            val dotWindowEnd = (dotWindowStart + 4).coerceAtMost(filteredStations.lastIndex)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                for (dotIdx in dotWindowStart..dotWindowEnd) {
+                                    val isDotSelected = dotIdx == previewIndex
+                                    Box(
+                                        modifier = Modifier
+                                            .size(
+                                                width = if (isDotSelected) 16.dp else 5.dp,
+                                                height = 5.dp
+                                            )
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isDotSelected) {
+                                                    Color.White.copy(alpha = 0.88f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.24f)
+                                                }
+                                            )
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    MixaHaptics.toggle(view, !isActiveFavorite)
+                                    onToggleFavorite(previewStation)
+                                },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("radio_active_favorite_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isActiveFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (isActiveFavorite) "Remove favorite station" else "Favorite station",
+                                    tint = if (isActiveFavorite) previewSpec.accentPrimary else Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     } else {
                         EmptyCustomRadioGlassCard(
                             isCustomFilter = selectedFilter == RadioFilter.CUSTOM,
@@ -602,18 +656,6 @@ fun RadioScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                }
-
-                item(key = "radio_minimal_footer") {
-                    Text(
-                        text = "Mixa Live Radio • 32-Bit Float Lossless Audio Pipeline",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = Color.White.copy(alpha = 0.36f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 18.dp, bottom = 10.dp)
                     )
                 }
             }
@@ -776,13 +818,20 @@ private fun CompactGlassStationRow(
                     )
                 }
 
-                Text(
-                    text = "${spec.kind.shortBadge} • ${spec.qualityTag} • ${spec.stationSubtitle}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Text(
+                        text = spec.stationSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.62f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    FormatBadgePill(label = station.formatBadgeLabel)
+                }
             }
 
             IconButton(

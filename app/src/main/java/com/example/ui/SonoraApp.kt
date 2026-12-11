@@ -10,33 +10,41 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Radio
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,10 +53,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,6 +82,8 @@ import com.example.ui.components.nitro.NitroFloatingTabBar
 import com.example.ui.components.nitro.NitroTabItem
 import com.example.ui.components.radio.GlassmorphicNowPlayingDock
 import com.example.ui.components.radio.RadioDockContext
+import com.example.ui.theme.LocalAppBottomChromePadding
+import com.example.ui.theme.LocalHorizontalSplitMode
 import com.example.ui.theme.LocalSonoraTokens
 import com.example.ui.theme.MixaHaptics
 import com.example.ui.navigation.EqualizerRoute
@@ -165,8 +177,8 @@ fun SonoraApp(viewModel: SonoraViewModel) {
             TopLevelDestination(
                 route = EqualizerRoute,
                 labelRes = R.string.nav_studio_eq,
-                selectedIcon = Icons.Rounded.Settings,
-                unselectedIcon = Icons.Outlined.Settings,
+                selectedIcon = Icons.Rounded.Tune,
+                unselectedIcon = Icons.Outlined.Tune,
                 tag = "nav_studio_eq"
             )
         )
@@ -204,20 +216,65 @@ fun SonoraApp(viewModel: SonoraViewModel) {
         }
     }.coerceAtLeast(0)
 
+    fun smartPlayPause() {
+        if (playbackState.currentTrack != null) {
+            viewModel.playbackController.togglePlayPause()
+        } else if (libraryState.localTracks.isNotEmpty()) {
+            viewModel.playTrackList(libraryState.localTracks, 0)
+        } else if (libraryState.directStreamTracks.isNotEmpty()) {
+            viewModel.playTrackList(libraryState.directStreamTracks, 0)
+        } else {
+            navigateTopLevel(RadioRoute)
+        }
+    }
+
     ProvideLiquidGlassMotionLight(isPlaying = playbackState.isPlaying) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+        val isHorizontalSplit = maxWidth > maxHeight && maxWidth >= 600.dp
+        val useNavRail = isHorizontalSplit || maxWidth >= 600.dp
+        val bottomChromePadding = when {
+            isHorizontalSplit -> 24.dp
+            useNavRail -> 118.dp
+            else -> 210.dp
+        }
 
+        // Entering 3-segment horizontal mode transitions seamlessly to the persistent right pane
+        LaunchedEffect(isHorizontalSplit) {
+            if (isHorizontalSplit && showNowPlaying) {
+                showNowPlaying = false
+            }
+        }
+
+        CompositionLocalProvider(
+            LocalHorizontalSplitMode provides isHorizontalSplit,
+            LocalAppBottomChromePadding provides bottomChromePadding
+        ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0)
         ) { innerPadding ->
+            val horizontalEdgeInsets = WindowInsets.safeDrawing
+                .union(WindowInsets.displayCutout)
+                .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .then(
+                        if (isHorizontalSplit) {
+                            Modifier
+                                .windowInsetsPadding(horizontalEdgeInsets)
+                                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                                .padding(end = 10.dp, bottom = 8.dp, top = 4.dp)
+                                .testTag("horizontal_three_segment_layout")
+                        } else {
+                            Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                        }
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(if (isHorizontalSplit) 10.dp else 0.dp)
             ) {
+                // Segment 1 (Left): Compact Floating Navigation Rail
                 if (useNavRail) {
                     NitroFloatingNavRail(
                         items = nitroTabs,
@@ -225,12 +282,39 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                         onSelectIndex = { idx -> navigateTopLevel(topDestinations[idx].route) },
                         modifier = Modifier
                             .fillMaxHeight()
-                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .then(
+                                if (!isHorizontalSplit) {
+                                    Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
 
+                // Segment 2 (Middle Square in horizontal split, or full browsing canvas in portrait)
+                val tokens = LocalSonoraTokens.current
+                val paneShape = RoundedCornerShape(22.dp)
+                val paneBorderColor = if (tokens.glassmorphismEnabled && tokens.isDark) {
+                    Color.White.copy(alpha = 0.09f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                }
+
                 LiquidGlassBackdropHost(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(
+                            if (isHorizontalSplit) {
+                                Modifier
+                                    .clip(paneShape)
+                                    .border(width = 1.dp, color = paneBorderColor, shape = paneShape)
+                                    .testTag("horizontal_middle_browsing_pane")
+                            } else {
+                                Modifier
+                            }
+                        ),
                     backdropContent = {
                         LiquidGlassMusicAmbientBackground(modifier = Modifier.fillMaxSize())
                         NavHost(
@@ -469,83 +553,128 @@ fun SonoraApp(viewModel: SonoraViewModel) {
                     }
                     },
                     overlayContent = {
-                        // Full-bleed NitroUI floating bottom chrome:
-                        // Both the Now Playing glass pill and the Nitro Floating Glass Tab Bar float
-                        // over scrolling app content with real backdrop refraction and safe bottom insets.
-                        val tokens = LocalSonoraTokens.current
-                        val scrimBase = if (tokens.glassmorphismEnabled && tokens.isDark) {
-                            Color.Black
-                        } else {
-                            MaterialTheme.colorScheme.background
-                        }
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to Color.Transparent,
-                                        0.48f to scrimBase.copy(alpha = if (tokens.glassmorphismEnabled) 0.42f else 0.78f),
-                                        1.0f to scrimBase.copy(alpha = if (tokens.glassmorphismEnabled) 0.78f else 0.96f)
+                        // In horizontal 3-segment mode, the persistent glassmorphism bar lives ONLY
+                        // inside the right Now Playing square, leaving the middle browsing square unobstructed.
+                        if (!isHorizontalSplit) {
+                            val scrimBase = if (tokens.glassmorphismEnabled && tokens.isDark) {
+                                Color.Black
+                            } else {
+                                MaterialTheme.colorScheme.background
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to Color.Transparent,
+                                            0.48f to scrimBase.copy(alpha = if (tokens.glassmorphismEnabled) 0.42f else 0.78f),
+                                            1.0f to scrimBase.copy(alpha = if (tokens.glassmorphismEnabled) 0.78f else 0.96f)
+                                        )
                                     )
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .padding(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = 10.dp,
+                                        bottom = if (useNavRail) 12.dp else 8.dp
+                                    ),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GlassmorphicNowPlayingDock(
+                                    playbackState = playbackState,
+                                    playbackProgressFlow = viewModel.playbackProgress,
+                                    favoriteIds = favoriteIds,
+                                    isAmbientMeshBackdrop = isRadioRoute,
+                                    radioContext = if (isRadioRoute) radioDockContext else null,
+                                    onExpandNowPlaying = {
+                                        if (playbackState.currentTrack != null) {
+                                            showNowPlaying = true
+                                        }
+                                    },
+                                    onTogglePlayPause = { smartPlayPause() },
+                                    onSkipPrevious = { viewModel.playbackController.skipPrevious() },
+                                    onSkipNext = { viewModel.playbackController.skipNext() },
+                                    onToggleFavoriteTrack = viewModel::toggleFavorite,
+                                    onOpenQueue = { showQueueSheet = true },
+                                    onOpenAddStream = { showAddHiResStreamSheet = true },
+                                    onOpenEqualizer = { navigateTopLevel(EqualizerRoute) },
+                                    onToggleShuffle = { viewModel.playbackController.toggleShuffle() }
                                 )
-                                .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(
-                                    start = 12.dp,
-                                    end = 12.dp,
-                                    top = 10.dp,
-                                    bottom = if (useNavRail) 12.dp else 8.dp
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            GlassmorphicNowPlayingDock(
-                                playbackState = playbackState,
-                                playbackProgressFlow = viewModel.playbackProgress,
-                                favoriteIds = favoriteIds,
-                                isAmbientMeshBackdrop = isRadioRoute,
-                                radioContext = if (isRadioRoute) radioDockContext else null,
-                                onExpandNowPlaying = {
-                                    if (playbackState.currentTrack != null) {
-                                        showNowPlaying = true
-                                    }
-                                },
-                                onTogglePlayPause = {
-                                    if (playbackState.currentTrack != null) {
-                                        viewModel.playbackController.togglePlayPause()
-                                    } else if (libraryState.localTracks.isNotEmpty()) {
-                                        viewModel.playTrackList(libraryState.localTracks, 0)
-                                    } else if (libraryState.directStreamTracks.isNotEmpty()) {
-                                        viewModel.playTrackList(libraryState.directStreamTracks, 0)
-                                    } else {
-                                        navigateTopLevel(RadioRoute)
-                                    }
-                                },
-                                onSkipPrevious = { viewModel.playbackController.skipPrevious() },
-                                onSkipNext = { viewModel.playbackController.skipNext() },
-                                onToggleFavoriteTrack = viewModel::toggleFavorite,
-                                onOpenQueue = { showQueueSheet = true },
-                                onOpenAddStream = { showAddHiResStreamSheet = true },
-                                onOpenEqualizer = { navigateTopLevel(EqualizerRoute) }
-                            )
 
-                            if (!useNavRail) {
-                                NitroFloatingTabBar(
-                                    items = nitroTabs,
-                                    selectedIndex = selectedTabIndex,
-                                    onSelectIndex = { idx ->
-                                        navigateTopLevel(topDestinations[idx].route)
-                                    }
-                                )
+                                if (!useNavRail) {
+                                    NitroFloatingTabBar(
+                                        items = nitroTabs,
+                                        selectedIndex = selectedTabIndex,
+                                        onSelectIndex = { idx ->
+                                            navigateTopLevel(topDestinations[idx].route)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 )
+
+                // Segment 3 (Right Square in horizontal 3-segment mode): Persistent Now Playing Pane
+                if (isHorizontalSplit) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(paneShape)
+                            .border(width = 1.dp, color = paneBorderColor, shape = paneShape)
+                            .testTag("horizontal_now_playing_pane")
+                    ) {
+                        NowPlayingSheet(
+                            playbackState = playbackState,
+                            playbackProgressFlow = viewModel.playbackProgress,
+                            favoriteIds = favoriteIds,
+                            playlists = playlists,
+                            equalizerState = equalizerState,
+                            directFloatPcmBypassEq = userSettings.directFloatPcmBypassEq,
+                            isYoutubeSignedIn = userSettings.isYoutubeSignedIn,
+                            onDismiss = {},
+                            onTogglePlayPause = { smartPlayPause() },
+                            onSkipNext = { viewModel.playbackController.skipNext() },
+                            onSkipPrevious = { viewModel.playbackController.skipPrevious() },
+                            onSeekTo = { viewModel.playbackController.seekTo(it) },
+                            onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+                            onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onStartRadio = viewModel::startRadioFromTrack,
+                            onOpenQueue = { showQueueSheet = true },
+                            onOpenEqualizer = { navigateTopLevel(EqualizerRoute) },
+                            onAddTrackToPlaylist = viewModel::addTrackToPlaylist,
+                            onCreatePlaylistAndAdd = { name, track ->
+                                viewModel.createPlaylist(name, initialTracks = listOf(track))
+                            },
+                            onRetryStream = { viewModel.retryStream() },
+                            onSwitchStreamFormat = { viewModel.retryStreamWithHls() },
+                            onSwitchStreamVariant = viewModel::switchActiveStreamVariant,
+                            onToggleDirectPcmBypass = viewModel::setDirectFloatPcmBypassEq,
+                            onOpenAccountSheet = { showAccountSheet = true },
+                            onJumpToQueueIndex = { idx -> viewModel.playbackController.skipToQueueIndex(idx) },
+                            onMoveQueueItem = { from, to -> viewModel.playbackController.moveQueueItem(from, to) },
+                            onRemoveQueueItem = { idx -> viewModel.playbackController.removeQueueItem(idx) },
+                            onToggleAutoRadio = viewModel::setAutoRadioSetting,
+                            onSaveQueueAsPlaylist = viewModel::saveCurrentQueueAsPlaylist,
+                            lyricsState = lyricsState,
+                            onRefreshLyrics = viewModel::refreshCurrentTrackLyrics,
+                            onImportLrcUri = viewModel::importLrcForCurrentTrack,
+                            onNudgeLyricsOffsetMs = viewModel::nudgeLyricsSyncOffset,
+                            onOpenAddStream = { showAddHiResStreamSheet = true },
+                            isPersistentPane = true
+                        )
+                    }
+                }
             }
+        }
         }
 
         AnimatedVisibility(
-            visible = showNowPlaying && playbackState.currentTrack != null,
+            visible = !isHorizontalSplit && showNowPlaying && playbackState.currentTrack != null,
             enter = slideInVertically(
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
